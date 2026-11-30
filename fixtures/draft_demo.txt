@@ -1,0 +1,5 @@
+How an email spam filter works
+
+A spam filter looks for signs that an email is unwanted. It may check the sender, compare links against known suspicious websites, and look for patterns in the subject or message. It uses these signals to estimate whether a message belongs in the inbox or the spam folder.
+
+A false positive happens when a legitimate email is marked as spam. For example, a real university newsletter might land in spam because it contains several links and was sent to many students at once.

@@ -1,0 +1,11 @@
+{
+  "assignment_id": "demo-001",
+  "course": "Introduction to Artificial Intelligence",
+  "title": "Explain a spam filter",
+  "url": "https://iclass.example.test/assignments/demo-001",
+  "deadline": "2026-12-07T13:00:00+08:00",
+  "description": "Write a one-page explanation in English of how an email spam filter works. Include one example of a false positive. Submit it as a PDF.",
+  "assignment_type": "personal",
+  "submission_status": "not_submitted",
+  "attachments": []
+}
