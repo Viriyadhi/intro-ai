@@ -196,16 +196,22 @@ class LMStudioClient:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
                 data = json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", "replace")[:500]
+            with exc:
+                detail = exc.read().decode("utf-8", "replace")[:500]
             raise ModelOutputError(f"LM Studio returned HTTP {exc.code}: {detail}") from exc
         except (urllib.error.URLError, TimeoutError) as exc:
             raise ModelOutputError(
                 f"Could not reach LM Studio at {self.base_url} within {self.timeout:g}s: {exc}"
             ) from exc
         try:
-            content = data["choices"][0]["message"]["content"]
+            message = data["choices"][0]["message"]
         except (KeyError, IndexError, TypeError) as exc:
-            raise ModelOutputError("LM Studio reply had no message content.") from exc
+            raise ModelOutputError("LM Studio reply had no message.") from exc
+        content = message.get("content") or ""
+        # Observed on the M4 (Qwen3.5-9B MLX, LM Studio, json_schema): content was ""
+        # and the JSON answer arrived in reasoning_content. Fall back to it.
+        if not content.strip() and isinstance(message.get("reasoning_content"), str):
+            content = message["reasoning_content"]
         if not isinstance(content, str):
             raise ModelOutputError("LM Studio reply content was not text.")
         return content
@@ -346,7 +352,7 @@ def _parse_reply(text: str) -> dict:
     try:
         reply = json.loads(text)
     except json.JSONDecodeError as exc:
-        raise ModelOutputError("Model reply was not valid JSON.") from exc
+        raise ModelOutputError(f"Model reply was not valid JSON. Reply began: {text[:300]!r}") from exc
     if not isinstance(reply, dict):
         raise ModelOutputError("Model reply was not a JSON object.")
     return reply
