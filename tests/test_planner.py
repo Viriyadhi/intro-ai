@@ -1,7 +1,11 @@
 import json
+import os
 from dataclasses import replace
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from threading import Thread
 from unittest import TestCase
+from unittest.mock import patch
 
 from contracts import Attachment, Plan, Review
 from main import FIXTURE
@@ -10,6 +14,7 @@ from planner import (
     PLAN_SYSTEM_PROMPT,
     REVIEW_SYSTEM_PROMPT,
     FixtureModelClient,
+    LMStudioClient,
     ModelOutputError,
     _plan_with_client,
     _review_with_client,
@@ -70,9 +75,92 @@ class FakeClientPlannerTests(TestCase):
         self.assertEqual(review.status, "needs_revision")
         self.assertEqual(review.issues, ("Include a false-positive example.",))
 
-    def test_live_mode_is_not_wired_yet(self):
-        with self.assertRaises(NotImplementedError):
+    def test_live_mode_needs_a_model_id(self):
+        with patch.dict(os.environ, {"LMSTUDIO_MODEL": ""}):
+            with self.assertRaisesRegex(ValueError, "LMSTUDIO_MODEL"):
+                plan_assignment(self.assignment, fixture_mode=False)
+
+
+class FakeLMStudio(BaseHTTPRequestHandler):
+    """Local stand-in for LM Studio's /v1/chat/completions. Not the real server."""
+
+    requests = []
+    reply = {"choices": [{"message": {"role": "assistant", "content": plan_reply()}}]}
+    status = 200
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        FakeLMStudio.requests.append((self.path, body))
+        data = json.dumps(FakeLMStudio.reply if self.status == 200 else {"error": "boom"})
+        self.send_response(FakeLMStudio.status)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(data.encode())
+
+    def log_message(self, *args):
+        pass
+
+
+class LMStudioClientTests(TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.server = HTTPServer(("127.0.0.1", 0), FakeLMStudio)
+        Thread(target=cls.server.serve_forever, daemon=True).start()
+        cls.base_url = f"http://127.0.0.1:{cls.server.server_port}/v1"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def setUp(self):
+        self.assignment, = discover_assignments(fixture_path=FIXTURE)
+        FakeLMStudio.requests.clear()
+        FakeLMStudio.status = 200
+
+    def env(self, **extra):
+        return patch.dict(
+            os.environ, {"LMSTUDIO_BASE_URL": self.base_url, "LMSTUDIO_MODEL": "qwen-test", **extra}
+        )
+
+    def test_live_plan_posts_chat_completion_with_json_schema(self):
+        with self.env():
+            plan = plan_assignment(self.assignment, fixture_mode=False)
+
+        path, body = FakeLMStudio.requests[0]
+        self.assertEqual(path, "/v1/chat/completions")
+        self.assertEqual(body["model"], "qwen-test")
+        self.assertEqual(body["messages"][0]["content"], PLAN_SYSTEM_PROMPT)
+        self.assertEqual(body["response_format"]["type"], "json_schema")
+        self.assertIn("requirements", body["response_format"]["json_schema"]["schema"]["required"])
+        self.assertEqual(plan.requirements, ("Write in English",))
+
+    def test_empty_content_falls_back_to_reasoning_content(self):
+        FakeLMStudio.reply = {
+            "choices": [{"message": {"content": "", "reasoning_content": plan_reply(("Use one page",))}}]
+        }
+        try:
+            with self.env():
+                plan = plan_assignment(self.assignment, fixture_mode=False)
+        finally:
+            FakeLMStudio.reply = {"choices": [{"message": {"content": plan_reply()}}]}
+
+        self.assertEqual(plan.requirements, ("Use one page",))
+
+    def test_json_schema_can_be_turned_off(self):
+        with self.env(LMSTUDIO_JSON_SCHEMA="0"):
             plan_assignment(self.assignment, fixture_mode=False)
+
+        self.assertNotIn("response_format", FakeLMStudio.requests[0][1])
+
+    def test_http_error_and_unreachable_server_raise_model_output_error(self):
+        FakeLMStudio.status = 400
+        with self.env(), self.assertRaisesRegex(ModelOutputError, "HTTP 400"):
+            plan_assignment(self.assignment, fixture_mode=False)
+
+        client = LMStudioClient("http://127.0.0.1:9/v1", "qwen-test", timeout=2)
+        with self.assertRaisesRegex(ModelOutputError, "Could not reach LM Studio"):
+            client.complete([{"role": "system", "content": "x"}, {"role": "user", "content": "{}"}])
 
 
 class PlanningPromptTests(TestCase):
