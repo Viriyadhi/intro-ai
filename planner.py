@@ -8,7 +8,12 @@ runs without LM Studio.
 """
 
 import json
+import os
 import re
+import sys
+import time
+import urllib.error
+import urllib.request
 from typing import Protocol
 
 from contracts import Assignment, Plan, Review
@@ -119,10 +124,139 @@ def review_draft(
     return _review_with_client(assignment, plan, draft_text, _client_for(fixture_mode))
 
 
+PLAN_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "requirements": {"type": "array", "items": {"type": "string"}},
+        "deliverable_format": {"type": ["string", "null"]},
+        "missing_inputs": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["requirements", "deliverable_format", "missing_inputs"],
+}
+REVIEW_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "status": {"type": "string", "enum": list(REVIEW_STATUSES)},
+        "issues": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["status", "issues"],
+}
+
+
+class LMStudioClient:
+    """Calls LM Studio's OpenAI-compatible POST /v1/chat/completions, one request at a time.
+
+    Settings come from environment variables:
+      LMSTUDIO_BASE_URL  default http://localhost:1234/v1
+      LMSTUDIO_MODEL     model ID as listed by GET /v1/models or `lms ps` (required)
+      LMSTUDIO_TIMEOUT   seconds to wait for one reply, default 180
+      LMSTUDIO_JSON_SCHEMA  set to 0 to stop sending response_format
+    """
+
+    def __init__(
+        self, base_url: str, model: str, timeout: float = 180, json_schema: bool = True
+    ) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.model = model
+        self.timeout = timeout
+        self.json_schema = json_schema
+
+    @classmethod
+    def from_env(cls) -> "LMStudioClient":
+        model = os.environ.get("LMSTUDIO_MODEL", "").strip()
+        if not model:
+            raise ValueError(
+                "Set LMSTUDIO_MODEL to the model ID from `lms ps` or "
+                "http://localhost:1234/v1/models."
+            )
+        return cls(
+            base_url=os.environ.get("LMSTUDIO_BASE_URL", "http://localhost:1234/v1"),
+            model=model,
+            timeout=float(os.environ.get("LMSTUDIO_TIMEOUT", "180")),
+            json_schema=os.environ.get("LMSTUDIO_JSON_SCHEMA", "1") != "0",
+        )
+
+    def complete(self, messages: Messages) -> str:
+        body: dict = {"model": self.model, "messages": messages, "temperature": 0, "stream": False}
+        schema = {PLAN_SYSTEM_PROMPT: PLAN_SCHEMA, REVIEW_SYSTEM_PROMPT: REVIEW_SCHEMA}.get(
+            messages[0]["content"]
+        )
+        if self.json_schema and schema:
+            body["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {"name": "reply", "strict": True, "schema": schema},
+            }
+        request = urllib.request.Request(
+            f"{self.base_url}/chat/completions",
+            data=json.dumps(body).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                data = json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", "replace")[:500]
+            raise ModelOutputError(f"LM Studio returned HTTP {exc.code}: {detail}") from exc
+        except (urllib.error.URLError, TimeoutError) as exc:
+            raise ModelOutputError(
+                f"Could not reach LM Studio at {self.base_url} within {self.timeout:g}s: {exc}"
+            ) from exc
+        try:
+            content = data["choices"][0]["message"]["content"]
+        except (KeyError, IndexError, TypeError) as exc:
+            raise ModelOutputError("LM Studio reply had no message content.") from exc
+        if not isinstance(content, str):
+            raise ModelOutputError("LM Studio reply content was not text.")
+        return content
+
+
 def _client_for(fixture_mode: bool) -> ModelClient:
-    if not fixture_mode:
-        raise NotImplementedError("The LM Studio client is a later milestone.")
-    return FixtureModelClient()
+    return FixtureModelClient() if fixture_mode else LMStudioClient.from_env()
+
+
+def _smoke_test() -> int:
+    """Run one planning call and two review calls against LM Studio and print timings."""
+    from pathlib import Path
+
+    from monitor import discover_assignments
+
+    root = Path(__file__).resolve().parent
+    assignment, = discover_assignments(fixture_path=root / "fixtures" / "assignment_demo.json")
+    good_draft = (root / "fixtures" / "draft_demo.txt").read_text(encoding="utf-8")
+    weak_draft = good_draft.split("A false positive")[0].strip() + "\n"
+    try:
+        client = LMStudioClient.from_env()
+    except ValueError as exc:
+        print(f"FAIL  setup: {exc}")
+        return 1
+    print(f"LM Studio: {client.base_url}  model: {client.model}  timeout: {client.timeout:g}s")
+
+    failures = 0
+    start = time.perf_counter()
+    try:
+        plan = _plan_with_client(assignment, client)
+    except ValueError as exc:
+        print(f"FAIL  plan after {time.perf_counter() - start:.1f}s: {exc}")
+        return 1
+    print(f"OK    plan in {time.perf_counter() - start:.1f}s\n      {plan}")
+
+    for name, draft, expected in [
+        ("review full draft", good_draft, "ready"),
+        ("review draft without false positive", weak_draft, "needs_revision"),
+    ]:
+        start = time.perf_counter()
+        try:
+            review = _review_with_client(assignment, plan, draft, client)
+        except ValueError as exc:
+            failures += 1
+            print(f"FAIL  {name} after {time.perf_counter() - start:.1f}s: {exc}")
+            continue
+        mark = "OK  " if review.status == expected else "DIFF"
+        failures += review.status != expected
+        print(f"{mark}  {name} in {time.perf_counter() - start:.1f}s (expected {expected})")
+        print(f"      {review}")
+    return 1 if failures else 0
 
 
 def _plan_with_client(assignment: Assignment, client: ModelClient) -> Plan:
@@ -223,3 +357,7 @@ def _string_list(reply: dict, key: str) -> tuple[str, ...]:
     if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
         raise ModelOutputError(f"Model reply field {key} must be a list of strings.")
     return tuple(item.strip() for item in value if item.strip())
+
+
+if __name__ == "__main__":
+    sys.exit(_smoke_test())
