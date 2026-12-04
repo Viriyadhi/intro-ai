@@ -1,9 +1,10 @@
 """Run the offline iClass starter demo."""
 
 import argparse
+from collections.abc import Callable
 from pathlib import Path
 
-from contracts import Receipt
+from contracts import Assignment, Receipt
 from deliverable import draft_assignment, render_pdf
 from monitor import discover_assignments
 from planner import plan_assignment, review_draft
@@ -12,7 +13,10 @@ from submit import submit_assignment
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "assignment_demo.json"
 
 
-def run_demo(output_dir: Path) -> Receipt:
+def run_demo(
+    output_dir: Path, approve: Callable[[Assignment, Path], bool] | None = None
+) -> Receipt | None:
+    """Run the pipeline. Return None if approve refuses the submission."""
     assignment, = discover_assignments(fixture_path=FIXTURE)
     plan = plan_assignment(assignment, fixture_mode=True)
     if plan.missing_inputs:
@@ -26,6 +30,8 @@ def run_demo(output_dir: Path) -> Receipt:
         raise ValueError(f"Review status {review.status}: {', '.join(review.issues)}")
 
     artifact_path = render_pdf(draft, output_dir / f"{assignment.assignment_id}.pdf")
+    if approve is not None and not approve(assignment, artifact_path):
+        return None
     return submit_assignment(assignment, artifact_path)
 
 
