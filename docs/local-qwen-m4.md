@@ -33,7 +33,7 @@ Offline checks (no LM Studio): `python3 -m unittest discover -s tests -v` and `p
 ## For Viri: using Qwen in the pipeline
 
 - Signatures are unchanged: `plan_assignment(assignment, *, fixture_mode=True)` and `review_draft(assignment, plan, draft_text, *, fixture_mode=True)`.
-- `main.py` still passes `fixture_mode=True`, so the offline demo and the ChatGPT handoff keep using the fake client. To use Qwen, pass `fixture_mode=False` to both calls and set `LMSTUDIO_MODEL`. That edit is in `main.py`, so it is yours to make.
+- Set `LMSTUDIO_MODEL` and run `python3 main.py --lm-studio --chatgpt-handoff` to use Qwen for planning and review. Without `--lm-studio`, the CLI uses the fake model client.
 - Errors: an unreachable server, an HTTP error, or an invalid model reply raises `planner.ModelOutputError`, a subclass of `ValueError`. The handoff CLI's existing `except ValueError` prints it and exits 1.
 - Review behavior: missing inputs in the plan give `needs_input` with "Provide …" issues and no model call. An empty draft gives `needs_revision`. Otherwise Qwen decides, and each issue is one instruction that can go straight into the revision prompt.
 - Unreadable attachments (no extracted text) become missing inputs, because the record does not say which attachments are required.
@@ -74,6 +74,6 @@ No resource problems were reported for this run. Memory pressure was not measure
 ### Not verified
 
 - The GGUF Q4_K_M build.
-- `main.py --chatgpt-handoff` with `fixture_mode=False` end to end on the M4.
+- `main.py --lm-studio --chatgpt-handoff` end to end on the M4.
 - Qwen on any assignment other than the synthetic demo, including attachments and missing student input. These are covered only by fake-client tests.
 - Memory pressure numbers.

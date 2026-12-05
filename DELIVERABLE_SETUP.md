@@ -23,9 +23,7 @@ pdftotext artifacts/demo-001.pdf -
 
 ## Limitations
 
-The renderer currently supports English-compatible
-Helvetica characters. Unsupported characters are
-rejected explicitly.
+The renderer embeds ReportLab’s bundled Bitstream Vera Sans font. It accepts WinAnsi text for the English demo and rejects unsupported characters.
 
 Drafting and PDF rendering are separate operations.
 No API key is required in fixture mode.

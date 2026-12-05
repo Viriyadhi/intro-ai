@@ -1,4 +1,4 @@
-# Browser drafting demo (proposed Viri handoff)
+# Browser drafting demo
 
 No API key or OpenAI SDK is needed for browser drafting. A browser session with
 ChatGPT access and an operator are needed. Never send unapproved LMS content.
@@ -6,7 +6,7 @@ The shared prompt builder accepts approved excerpts in `supplied_inputs`; raw
 attachments and private record metadata are not included. Review displayed text
 before copying it. The privacy check is a limited safeguard, not a guarantee.
 
-Proposed additive interface (confirm with Viri before integrating main.py):
+The CLI uses this browser drafting interface:
 
 ```python
 from deliverable import draft_assignment_in_browser, render_pdf
@@ -31,5 +31,5 @@ No automatic posting, browser scraping, clipboard access or submission occurs.
 ```sh
 python -m unittest discover -s tests -p test_browser_drafting.py -v
 python -m unittest discover -s tests -v
-python main.py
+python main.py --chatgpt-handoff
 ```
