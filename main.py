@@ -2,6 +2,7 @@
 
 import argparse
 import webbrowser
+from collections.abc import Callable
 from pathlib import Path
 
 from contracts import Assignment, Plan, Receipt
@@ -50,7 +51,13 @@ def _request_chatgpt_draft(prompt: str) -> str:
     return draft + "\n"
 
 
-def run_demo(output_dir: Path, *, chatgpt_handoff: bool = False) -> Receipt:
+def run_demo(
+    output_dir: Path,
+    approve: Callable[[Assignment, Path], bool] | None = None,
+    *,
+    chatgpt_handoff: bool = False,
+) -> Receipt | None:
+    """Run the demo and return no receipt if the approval callback declines."""
     assignment, = discover_assignments(fixture_path=FIXTURE)
     plan = plan_assignment(assignment, fixture_mode=True)
     if plan.missing_inputs:
@@ -74,6 +81,8 @@ def run_demo(output_dir: Path, *, chatgpt_handoff: bool = False) -> Receipt:
         raise ValueError(f"Review status {review.status}: {', '.join(review.issues)}")
 
     artifact_path = render_pdf(draft, output_dir / f"{assignment.assignment_id}.pdf")
+    if approve is not None and not approve(assignment, artifact_path):
+        return None
     return submit_assignment(assignment, artifact_path)
 
 
@@ -90,6 +99,9 @@ def main() -> None:
         receipt = run_demo(args.output_dir, chatgpt_handoff=args.chatgpt_handoff)
     except ValueError as exc:
         parser.exit(1, f"{exc}\n")
+
+    if receipt is None:
+        return
 
     print(f"{receipt.status.upper()} receipt for {receipt.assignment_id}")
     print(f"PDF: {receipt.artifact_path}")
