@@ -202,25 +202,30 @@ def _draft_with_fake_provider(
     return draft
 
 
-def render_pdf(draft_text: str, output_path: Path) -> Path:
-    """Render reviewed plain text locally using the English demo font."""
+def render_pdf(draft_text: str, output_path: Path, *, max_pages: int | None = None) -> Path:
+    """Render plain text within the optional page limit before writing the PDF."""
     if not draft_text.strip():
         raise ValueError("Cannot render an empty draft.")
-    # The built-in Helvetica font is sufficient for the English demo. Fail
-    # explicitly instead of silently substituting unsupported glyphs.
+    # The demo font covers WinAnsi. Reject unsupported text before rendering.
     try:
         draft_text.encode("cp1252")
     except UnicodeEncodeError as exc:
         raise ValueError("PDF renderer requires text supported by the WinAnsi font.") from exc
-    if any(ord(char) < 32 and char not in "\n\r\t" for char in draft_text):
+    if any((ord(char) < 32 and char not in "\n\r\t") or char == "\x7f" for char in draft_text):
         raise ValueError("PDF text contains unsupported control characters.")
 
+    import reportlab
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.lib.units import mm
+    from reportlab.pdfbase.pdfmetrics import registerFont
+    from reportlab.pdfbase.ttfonts import TTFont
     from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
 
-    style = ParagraphStyle("Draft", fontName="Helvetica", fontSize=11,
+    font_name = "BitstreamVeraSans"
+    font_path = Path(reportlab.__file__).with_name("fonts") / "Vera.ttf"
+    registerFont(TTFont(font_name, str(font_path)))
+    style = ParagraphStyle("Draft", fontName=font_name, fontSize=11,
                            leading=15, splitLongWords=1)
     story = []
     for line in draft_text.strip().splitlines():
@@ -232,9 +237,11 @@ def render_pdf(draft_text: str, output_path: Path) -> Path:
     buffer = BytesIO()
     document = SimpleDocTemplate(
         buffer, pagesize=A4, leftMargin=25 * mm, rightMargin=25 * mm,
-        topMargin=25 * mm, bottomMargin=25 * mm,
+        topMargin=25 * mm, bottomMargin=25 * mm, initialFontName=font_name,
     )
     document.build(story)
+    if max_pages is not None and document.page > max_pages:
+        raise ValueError(f"Draft renders to {document.page} pages. Maximum allowed: {max_pages}.")
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_bytes(buffer.getvalue())
     return output_path
