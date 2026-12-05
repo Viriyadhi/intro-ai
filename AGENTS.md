@@ -25,7 +25,7 @@ Expected handoff shapes:
 
 - **Assignment** carries assignment ID, course, title, URL, deadline with an offset when known, description, assignment type, submission status, and attachments. Attachments can include name, local path, and extracted text. Preserve unknown values.
 - **Plan** carries assignment ID, requirements, deliverable format, and missing inputs.
-- **Review** carries a status of `ready`, `needs_revision`, or `needs_input`, plus actionable issues.
+- **Review** carries a status of `ready`, `needs_revision`, or `needs_input`, plus actionable issues. Qwen reviews the pasted draft as plain text. Write each issue as one concrete change, so the CLI can copy the issues into the revision prompt unchanged.
 - **Deliverable** passes draft text to review. Rendering returns the finished PDF path when called.
 - **Receipt** records the submission outcome and whether it came from a mock or live environment.
 
