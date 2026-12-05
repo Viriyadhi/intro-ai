@@ -13,9 +13,15 @@ python3 -m unittest discover -s tests -v
 
 The demo writes `artifacts/demo-001.pdf`. Use `--output-dir PATH` to choose another directory. If pytest is installed, `python3 -m pytest -q` runs the same tests.
 
+## Try the ChatGPT browser handoff
+
+Run `python3 main.py --chatgpt-handoff`. The CLI prints the prompt for the synthetic spam-filter assignment and opens ChatGPT. Start a new chat, send the prompt, and paste the reply into the CLI. Enter `.done` on a line by itself. If the fixture reviewer requests a revision, the CLI offers one retry with its feedback.
+
+This path uses your ChatGPT session and a simulated iClass receipt. Planning and review still use fixture logic. Arbitrary pasted drafts require Yehuda's PDF renderer. With the starter PDF fixture, only the exact text in `fixtures/draft_demo.txt` renders successfully.
+
 ## Team handoff
 
-Read [AGENTS.md](AGENTS.md) before starting. Branch from the shared baseline on `main`.
+Read [AGENTS.md](AGENTS.md) before starting. Branch from the shared baseline on `develop`.
 
 | Owner | Branch | Interfaces |
 | --- | --- | --- |
@@ -28,4 +34,4 @@ Read [AGENTS.md](AGENTS.md) before starting. Branch from the shared baseline on 
 
 ## Later milestones
 
-The checked-in PDF is a fixture. Yehuda will replace the fixture copy with a renderer. Live browser capture, Qwen, cloud drafting, SQLite, and real submission and verification are later milestones. No login, API calls, or uploads occur in this starter.
+The checked-in PDF is a fixture. Yehuda will replace the fixture copy with a renderer. Live iClass discovery, Qwen, SQLite, and verified iClass submission are later milestones. The offline demo needs no browser or API key.
