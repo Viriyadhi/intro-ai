@@ -1,24 +1,32 @@
 from contextlib import redirect_stdout
+from dataclasses import replace
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from main import CHATGPT_URL, FIXTURE, run_demo
+from contracts import Review
+from main import FIXTURE, run_demo
 from monitor import discover_assignments
-from planner import plan_assignment, review_draft
+from planner import FixtureModelClient, plan_assignment, review_draft
 
 
-class StarterDemoTests(TestCase):
-    def test_fixture_produces_pdf_and_simulated_receipt(self):
-        with TemporaryDirectory() as tmp:
+class DemoTests(TestCase):
+    def test_fixture_produces_pdf_and_simulated_receipt_without_live_services(self):
+        with TemporaryDirectory() as tmp, patch("deliverable.webbrowser.open") as opener, patch(
+            "planner.LMStudioClient.from_env"
+        ) as live_client:
             receipt = run_demo(Path(tmp))
 
             self.assertEqual(receipt.assignment_id, "demo-001")
             self.assertEqual(receipt.status, "simulated")
             self.assertEqual(receipt.artifact_path, Path(tmp) / "demo-001.pdf")
-            self.assertTrue(receipt.artifact_path.read_bytes().startswith(b"%PDF-"))
+            pdf = receipt.artifact_path.read_bytes()
+            self.assertTrue(pdf.startswith(b"%PDF-"))
+            self.assertIn(b"/FontFile2", pdf)
+            opener.assert_not_called()
+            live_client.assert_not_called()
 
     def test_fake_review_reports_a_missing_false_positive_example(self):
         assignment, = discover_assignments(fixture_path=FIXTURE)
@@ -29,11 +37,13 @@ class StarterDemoTests(TestCase):
         self.assertEqual(review.status, "needs_revision")
         self.assertTrue(review.issues)
 
-
-    @patch("main.webbrowser.open", return_value=False)
-    def test_handoff_captures_multiline_draft_and_offers_a_revision(self, open_browser):
-        draft = (FIXTURE.parent / "draft_demo.txt").read_text(encoding="utf-8")
-        responses = ["Spam filters detect unwanted emails.", ".done", *draft.splitlines(), ".done"]
+    @patch("deliverable.webbrowser.open", return_value=True)
+    def test_handoff_captures_multiline_draft_and_offers_a_revision(self, opener):
+        first_draft = "Spam filters detect unwanted emails."
+        responses = [
+            first_draft, "END_DRAFT", "A filter checks links.", "",
+            "A false positive is a legitimate newsletter sent to spam.", ".done",
+        ]
         output = StringIO()
         with TemporaryDirectory() as tmp:
             with patch("builtins.input", side_effect=responses), redirect_stdout(output):
@@ -41,30 +51,78 @@ class StarterDemoTests(TestCase):
             self.assertEqual(receipt.status, "simulated")
             self.assertTrue(receipt.artifact_path.read_bytes().startswith(b"%PDF-"))
 
-        self.assertEqual(open_browser.call_count, 2)
-        open_browser.assert_called_with(CHATGPT_URL, new=2)
+        self.assertEqual(opener.call_count, 2)
         transcript = output.getvalue()
         self.assertIn("Write in English", transcript)
-        self.assertIn("Open https://chatgpt.com/ manually", transcript)
-        self.assertIn("Review feedback:\n- Include a false-positive example.", transcript)
-        self.assertIn("Previous draft:\nSpam filters detect unwanted emails.", transcript)
+        self.assertIn('"revision_notes": [\n    "Include a false-positive example."', transcript)
+        self.assertIn(f'"Previous draft": "{first_draft}"', transcript)
 
-    @patch("main.webbrowser.open", return_value=True)
-    def test_handoff_stops_when_review_rejects_both_drafts(self, open_browser):
-        responses = ["First draft", ".done", "Second draft", ".done"]
+    @patch("deliverable.webbrowser.open", return_value=True)
+    def test_handoff_stops_when_review_rejects_both_drafts(self, opener):
+        responses = ["First draft", "END_DRAFT", "Second draft", "END_DRAFT"]
         with TemporaryDirectory() as tmp:
             with patch("builtins.input", side_effect=responses), redirect_stdout(StringIO()):
                 with self.assertRaisesRegex(ValueError, "Review status needs_revision"):
                     run_demo(Path(tmp), chatgpt_handoff=True)
             self.assertEqual(list(Path(tmp).iterdir()), [])
 
-        self.assertEqual(open_browser.call_count, 2)
+        self.assertEqual(opener.call_count, 2)
 
-    @patch("main.webbrowser.open", return_value=True)
-    def test_handoff_rejects_an_empty_paste(self, open_browser):
+    @patch("deliverable.webbrowser.open", return_value=True)
+    def test_handoff_rejects_an_empty_paste(self, opener):
         with TemporaryDirectory() as tmp:
-            with patch("builtins.input", return_value=".done"), redirect_stdout(StringIO()):
-                with self.assertRaisesRegex(ValueError, "No draft text was pasted"):
+            with patch("builtins.input", return_value="END_DRAFT"), redirect_stdout(StringIO()):
+                with self.assertRaisesRegex(ValueError, "Browser handoff returned an empty draft"):
                     run_demo(Path(tmp), chatgpt_handoff=True)
             self.assertEqual(list(Path(tmp).iterdir()), [])
-        open_browser.assert_called_once_with(CHATGPT_URL, new=2)
+        opener.assert_called_once_with("https://chatgpt.com/")
+
+    def test_lm_studio_mode_uses_live_client_for_planning_and_review(self):
+        client = FixtureModelClient()
+        with TemporaryDirectory() as tmp, patch(
+            "planner.LMStudioClient.from_env", return_value=client
+        ) as from_env, patch("deliverable._draft_with_openai") as cloud_draft:
+            receipt = run_demo(Path(tmp), lm_studio=True)
+
+        self.assertEqual(receipt.status, "simulated")
+        self.assertEqual(from_env.call_count, 2)
+        self.assertEqual(len(client.calls), 2)
+        cloud_draft.assert_not_called()
+
+    def test_missing_plan_inputs_stop_before_opening_browser(self):
+        assignment, = discover_assignments(fixture_path=FIXTURE)
+        plan = replace(plan_assignment(assignment), missing_inputs=("student notes",))
+        with TemporaryDirectory() as tmp, patch("main.plan_assignment", return_value=plan), patch(
+            "main.draft_assignment_in_browser"
+        ) as browser_draft:
+            with self.assertRaisesRegex(ValueError, "Missing required inputs: student notes"):
+                run_demo(Path(tmp), chatgpt_handoff=True)
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+        browser_draft.assert_not_called()
+
+    def test_reviewer_needs_input_pauses_without_revision_or_receipt(self):
+        review = Review("needs_input", ("Provide student notes.",))
+        with TemporaryDirectory() as tmp, patch(
+            "main.draft_assignment_in_browser", return_value="Draft"
+        ) as browser_draft, patch("main.review_draft", return_value=review):
+            with self.assertRaisesRegex(ValueError, "needs_input: Provide student notes"):
+                run_demo(Path(tmp), chatgpt_handoff=True)
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+        browser_draft.assert_called_once()
+
+    def test_overlong_draft_leaves_existing_pdf_and_never_reaches_approval(self):
+        draft = "A false positive is legitimate mail marked as spam.\n\n" + (
+            "Spam filters can look for suspicious links in a message. " * 15 + "\n\n"
+        ) * 15
+        with TemporaryDirectory() as tmp, patch(
+            "main.draft_assignment_in_browser", return_value=draft
+        ), patch("main.submit_assignment") as submit:
+            output_dir = Path(tmp)
+            existing_pdf = output_dir / "demo-001.pdf"
+            existing_pdf.write_bytes(b"previous PDF")
+            approve = Mock()
+            with self.assertRaisesRegex(ValueError, "Maximum allowed: 1"):
+                run_demo(output_dir, approve, chatgpt_handoff=True)
+            approve.assert_not_called()
+            self.assertEqual(existing_pdf.read_bytes(), b"previous PDF")
+        submit.assert_not_called()

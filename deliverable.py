@@ -116,7 +116,7 @@ def draft_assignment_in_browser(
     try:
         while True:
             line = input()
-            if line == "END_DRAFT":
+            if line in ("END_DRAFT", ".done"):
                 break
             lines.append(line)
     except (EOFError, KeyboardInterrupt):
