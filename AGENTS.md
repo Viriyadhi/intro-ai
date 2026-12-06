@@ -4,28 +4,28 @@ Introduction to AI group project for Tamkang University's iClass (TronClass). Th
 
 ## Architecture
 
-Use a synchronous Python CLI. Viri's `main.py` coordinates the workflow and uses SQLite for status and receipts. Playwright reads iClass and handles submission. The first local model to test is Qwen3.5-9B Q4_K_M via LM Studio on Kimi's 16 GB M4 Mac. Qwen produces a requirements checklist and reviews draft text. A separate OpenAI or Anthropic adapter handles drafting. The drafting provider is open until the team selects one. Python renders the reviewed text into a PDF. The first demo uses one assignment and one deliverable.
+The synchronous CLI in `main.py` coordinates planning, drafting, and review. Playwright reads iClass, and the watcher stores its history in JSON. Qwen produces the checklist and reviews draft text through LM Studio. The M4 rehearsal used the Qwen3.5-9B MLX 4-bit build.
 
-Workflow: discover → plan → draft → review → render → submit → verify. If input is missing, report what is needed and pause that assignment. When review requests a revision, pass its issues back to the drafting adapter. Viri's pipeline controls the retry and submission decisions.
+For browser drafting, the CLI prints a prompt and opens ChatGPT. The operator sends the prompt and pastes the reply. If input is missing, pause and report what is needed. If review requests a revision, include its issues and the previous draft in the next prompt.
 
-Use ordinary Python modules and pytest. Keep the initial CLI small. Add a framework or dependency only when a concrete task needs it.
+The live iClass demo ends with reviewed text. The offline fixture demo renders a PDF and issues a simulated receipt without browser or model access. SQLite and verified iClass submission are future work. Run the suite with `python -m unittest discover -s tests`.
 
 ## Ownership
 
-| Owner | Branch | Scope | Handoff |
-| --- | --- | --- | --- |
-| Fais | `feat/iclass-monitor` | `monitor.py`, read-only iClass discovery and extraction | Assignment records |
-| Kimi | `feat/local-qwen` | `planner.py`, Qwen client, planning and review, M4 model setup | Plan and Review |
-| Yehuda | `feat/draft-and-pdf` | `deliverable.py`, drafting adapter and PDF generation | Draft text and rendered PDF path |
-| Viri | Starter PR and integration branch | Shared types, sample fixture, `main.py`, SQLite, `submit.py`, integration and demo | One runnable CLI and verified or simulated receipt |
+| Owner | Scope | Handoff |
+| --- | --- | --- |
+| Fais | `monitor.py`, read-only iClass discovery and extraction | Assignment records |
+| Kimi | `planner.py`, Qwen client, planning and review, M4 model setup | Plan and Review |
+| Yehuda | `deliverable.py`, drafting prompt and PDF generation | Draft text and rendered PDF path |
+| Viri | Shared types, sample fixture, `main.py`, `submit.py`, integration and demo | CLI and simulated receipt |
 
-Viri's starter PR defines the exact synchronous function signatures, types, dependencies, and test commands. Read the implementation and README before editing. Raise proposed contract changes with Viri and identify affected callers. If the starter code is missing, report what is missing. Fixture-based milestones can continue once the relevant interface is agreed.
+Read the implementation and README before editing. Raise proposed contract changes with Viri and identify affected callers.
 
 Expected handoff shapes:
 
 - **Assignment** carries assignment ID, course, title, URL, deadline with an offset when known, description, assignment type, submission status, and attachments. Attachments can include name, local path, and extracted text. Preserve unknown values.
 - **Plan** carries assignment ID, requirements, deliverable format, and missing inputs.
-- **Review** carries a status of `ready`, `needs_revision`, or `needs_input`, plus actionable issues.
+- **Review** carries a status of `ready`, `needs_revision`, or `needs_input`, plus actionable issues. Qwen reviews the pasted draft as plain text. Write each issue as one concrete change, so the CLI can copy the issues into the revision prompt unchanged.
 - **Deliverable** passes draft text to review. Rendering returns the finished PDF path when called.
 - **Receipt** records the submission outcome and whether it came from a mock or live environment.
 
@@ -46,7 +46,5 @@ Expected handoff shapes:
 
 ## Merge workflow
 
-- Viri merges the starter PR first, with `fixtures/assignment_demo.json` for the synthetic spam-filter assignment and a runnable fixture pipeline.
-- Each owner branches from that baseline, opens a draft PR, and records test commands and outcomes. Keep adapters replaceable with fakes.
-- Bring each PR up to date with `main` and rerun its module tests and the full fixture demo before merging. The demo should produce a readable PDF and a labeled simulated receipt without live services.
-- On Kimi's M4, run the merged workflow from a clean checkout using the agreed live or test services. Check discovery, Qwen planning, API drafting, Qwen review, PDF generation, and the submission receipt. Confirm the receipt corresponds to the current attempt before reporting success. Recheck submission history before retrying an uncertain submission. Report any unavailable service or untested step explicitly.
+- Bring each PR up to date with `develop` and rerun the module tests and offline fixture demo before merging. Check the PDF and simulated receipt.
+- For an M4 rehearsal, verify live discovery and the ChatGPT handoff with an approved assignment. Run the fixture demo separately to verify PDF rendering and the simulated receipt. Record the commit, test commands, and results.
