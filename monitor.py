@@ -1,8 +1,8 @@
 """Fais owns assignment discovery."""
 
+import argparse
 import json
 import re
-import sys
 import warnings
 from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
@@ -49,7 +49,7 @@ def _discover_live(page: "Page") -> list[Assignment]:
     except Exception as error:
         raise RuntimeError("Could not open iClass. Run: python monitor.py --login") from error
 
-    found: dict[int, dict] = {}  # assignment ID -> course and to-do details
+    found: dict[str, dict] = {}  # assignment ID -> course and to-do details
     offset, total = 0, 1
     while offset < total:
         batch = _get(
@@ -60,7 +60,7 @@ def _discover_live(page: "Page") -> list[Assignment]:
         for item in batch["notifications"]:
             if item["type"].startswith("homework"):
                 payload = item["payload"]
-                found[payload["homework_id"]] = {"course": payload["course_name"]}
+                found[str(payload["homework_id"])] = {"course": payload["course_name"]}
         if not batch["notifications"]:
             break
         offset += len(batch["notifications"])
@@ -68,7 +68,7 @@ def _discover_live(page: "Page") -> list[Assignment]:
 
     for todo in _get(page, "/api/todos")["todo_list"]:
         if todo["type"] == "homework":
-            found[todo["id"]] = {"course": todo["course_name"], "end_time": todo["end_time"]}
+            found[str(todo["id"])] = {"course": todo["course_name"], "end_time": todo.get("end_time")}
 
     assignments = []
     for activity_id, ref in found.items():
@@ -86,7 +86,7 @@ def _get(page: "Page", path: str) -> dict:
     return response.json()
 
 
-def _read_assignment(page: "Page", user_id: str, activity_id: int, ref: dict) -> Assignment:
+def _read_assignment(page: "Page", user_id: str, activity_id: str, ref: dict) -> Assignment:
     detail = _get(page, f"/api/activities/{activity_id}")
     end = detail.get("end_time")
     if end and ref.get("end_time") and ref["end_time"] != end:
@@ -108,11 +108,11 @@ def _read_assignment(page: "Page", user_id: str, activity_id: int, ref: dict) ->
             warnings.warn(f"Submission status unknown for {activity_id}: {error}")
 
     return Assignment(
-        assignment_id=str(activity_id),
+        assignment_id=activity_id,
         course=ref["course"],
         title=detail["title"],
         url=f"{BASE}/course/{detail['course_id']}/learning-activity#/{activity_id}",
-        deadline=_taiwan_time(end),
+        deadline=_taiwan_time(end or ref.get("end_time")),
         description=_plain_text((detail.get("data") or {}).get("description") or ""),
         assignment_type={True: "group", False: "personal"}.get(by_group, "unknown"),
         submission_status=status,
@@ -157,10 +157,12 @@ def login() -> None:
 
 
 def discover_with_saved_login() -> list[Assignment]:
-    from playwright.sync_api import sync_playwright
-
     if not STATE_FILE.exists():
         raise RuntimeError("No saved session. Run: python monitor.py --login")
+    try:
+        from playwright.sync_api import sync_playwright
+    except ModuleNotFoundError as exc:
+        raise RuntimeError("Install Playwright with python -m pip install playwright.") from exc
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         try:
@@ -170,6 +172,8 @@ def discover_with_saved_login() -> list[Assignment]:
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] != ["--login"]:
-        sys.exit("Usage: python monitor.py --login")
+    parser = argparse.ArgumentParser(description="Save an iClass session for read-only discovery.")
+    parser.add_argument("--login", action="store_true", help="Open Chromium to sign in to iClass.")
+    if not parser.parse_args().login:
+        parser.error("specify --login to save a session")
     login()

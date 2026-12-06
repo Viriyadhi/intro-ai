@@ -69,6 +69,20 @@ class LiveDiscoveryTests(TestCase):
         self.assertEqual((second.assignment_type, second.submission_status), ("group", "unknown"))
         self.assertEqual(first.attachments[0].name, "brief.docx")
 
+    def test_todo_deadline_fills_missing_detail_and_mixed_ids_are_deduplicated(self):
+        page = FakePage()
+        page.routes["/api/todos"]["todo_list"] = [{
+            "type": "homework", "id": "1", "course_name": "Fake course",
+            "end_time": "2000-01-01T05:00:00Z",
+        }]
+        page.routes["/api/activities/1"].pop("end_time")
+        first, second = discover_assignments(page=page)
+        self.assertEqual((first.assignment_id, second.assignment_id), ("1", "2"))
+        self.assertEqual(first.deadline, "2000-01-01T13:00:00+08:00")
+        with TemporaryDirectory() as tmp, patch("builtins.print") as display:
+            self.assertEqual(report_new(Path(tmp), [first]), "nothing_new")
+            display.assert_not_called()
+
     def test_reports_each_new_assignment_once(self):
         assignments = discover_assignments(page=FakePage())
         with TemporaryDirectory() as tmp, patch("builtins.print"):
