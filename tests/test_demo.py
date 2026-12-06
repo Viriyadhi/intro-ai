@@ -2,12 +2,13 @@ from contextlib import redirect_stdout
 from dataclasses import replace
 from io import StringIO
 from pathlib import Path
+import sys
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from contracts import Review
-from main import FIXTURE, run_demo
+from contracts import Attachment, Review
+from main import FIXTURE, main, run_demo
 from monitor import discover_assignments
 from planner import FixtureModelClient, plan_assignment, review_draft
 
@@ -126,3 +127,67 @@ class DemoTests(TestCase):
             approve.assert_not_called()
             self.assertEqual(existing_pdf.read_bytes(), b"previous PDF")
         submit.assert_not_called()
+
+
+class IClassDemoTests(TestCase):
+    def setUp(self):
+        assignment, = discover_assignments(fixture_path=FIXTURE)
+        self.assignment = replace(
+            assignment,
+            assignment_id="42",
+            title="Sample iClass homework",
+            description="Explain how a rain gauge works in two paragraphs.",
+            deadline=None,
+        )
+
+    def test_iclass_cli_plans_selected_assignment_and_uses_browser_handoff(self):
+        with patch("main.discover_with_saved_login", return_value=[
+            replace(self.assignment, assignment_id="43", title="Already submitted", submission_status="submitted"),
+            replace(self.assignment, assignment_id="44", title="Past deadline", deadline="2000-01-01T00:00:00+08:00"),
+            self.assignment,
+        ]), patch("planner.LMStudioClient.from_env") as live_client, patch(
+            "deliverable.webbrowser.open", return_value=True
+        ) as browser, patch("builtins.input", side_effect=[
+            "1", "A rain gauge collects rain in a container.", "END_DRAFT"
+        ]), patch("main.submit_assignment") as submit, patch.object(
+            sys, "argv", ["main.py", "--iclass"]
+        ), redirect_stdout(StringIO()) as output:
+            live_client.return_value.complete.side_effect = [
+                '{"requirements":["Explain how a rain gauge works","Use two paragraphs"],'
+                '"deliverable_format":null,"missing_inputs":[]}',
+                '{"status":"ready","issues":[]}',
+            ]
+            main()
+
+        transcript = output.getvalue()
+        self.assertIn("1. Introduction to Artificial Intelligence / Sample iClass homework", transcript)
+        self.assertIn("Explain how a rain gauge works in two paragraphs.", transcript)
+        self.assertIn("Use two paragraphs", transcript)
+        self.assertIn("Reviewed draft for Sample iClass homework", transcript)
+        self.assertNotIn("Already submitted", transcript)
+        self.assertNotIn("Past deadline", transcript)
+        self.assertNotIn("receipt", transcript)
+        live_client.return_value.complete.assert_called()
+        self.assertEqual(live_client.return_value.complete.call_count, 2)
+        requests = live_client.return_value.complete.call_args_list
+        self.assertIn('"assignment_id": "42"', requests[0].args[0][-1]["content"])
+        self.assertIn("A rain gauge collects rain", requests[1].args[0][-1]["content"])
+        browser.assert_called_once_with("https://chatgpt.com/")
+        submit.assert_not_called()
+
+    def test_iclass_attachment_without_text_pauses_before_browser(self):
+        assignment = replace(self.assignment, attachments=(Attachment("instructions.pdf"),))
+        with patch("main.discover_with_saved_login", return_value=[assignment]), patch(
+            "planner.LMStudioClient.from_env"
+        ) as live_client, patch("deliverable.webbrowser.open") as browser, patch(
+            "builtins.input", return_value="1"
+        ), patch.object(sys, "argv", ["main.py", "--iclass"]), redirect_stdout(StringIO()):
+            live_client.return_value.complete.return_value = (
+                '{"requirements":["Write a response"],"deliverable_format":null,"missing_inputs":[]}'
+            )
+            with patch("main.argparse.ArgumentParser.exit", side_effect=SystemExit(1)) as exit_cli:
+                with self.assertRaises(SystemExit):
+                    main()
+
+        self.assertIn("readable text for the attachment instructions.pdf", exit_cli.call_args.args[1])
+        browser.assert_not_called()
