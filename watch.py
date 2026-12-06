@@ -5,10 +5,42 @@ import json
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from contracts import Assignment
 from main import FIXTURE, run_demo
 from monitor import discover_assignments, discover_with_saved_login
+
+
+class WatchStateError(RuntimeError):
+    """Stored assignment IDs need operator recovery."""
+
+
+def _read_ids(path: Path) -> list[str]:
+    try:
+        ids = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(ids, list) and all(isinstance(item, str) for item in ids):
+            return ids
+    except FileNotFoundError:
+        return []
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        pass
+    raise WatchStateError(
+        f"Invalid watcher state in {path}. Restore a valid backup or move the file aside "
+        "to start with empty history."
+    )
+
+
+def _write_ids(path: Path, ids: list[str]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    file = NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
+    temporary = Path(file.name)
+    try:
+        with file:
+            json.dump(ids, file)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def ask_permission(assignment: Assignment, artifact_path: Path) -> bool:
@@ -24,7 +56,7 @@ def ask_permission(assignment: Assignment, artifact_path: Path) -> bool:
 def check_once(output_dir: Path, approve=ask_permission) -> str:
     """Return 'nothing_new', 'declined' or the receipt status."""
     state = output_dir / "watch_state.json"
-    done = json.loads(state.read_text(encoding="utf-8")) if state.exists() else []
+    done = _read_ids(state)
 
     # shortcut: one fixture assignment; loop over all once live discovery exists.
     assignment, = discover_assignments(fixture_path=FIXTURE)
@@ -35,14 +67,14 @@ def check_once(output_dir: Path, approve=ask_permission) -> str:
     if receipt is None:
         return "declined"  # not remembered, so the next check asks again
 
-    state.write_text(json.dumps([*done, receipt.assignment_id]), encoding="utf-8")
+    _write_ids(state, [*done, receipt.assignment_id])
     return receipt.status
 
 
 def report_new(output_dir: Path, assignments: list[Assignment]) -> str:
     """Print open assignments not seen before. Live mode only reports; it never submits."""
     state = output_dir / "watch_seen.json"
-    seen = json.loads(state.read_text(encoding="utf-8")) if state.exists() else []
+    seen = _read_ids(state)
     now = datetime.now(timezone.utc)
     new = [
         item
@@ -59,8 +91,7 @@ def report_new(output_dir: Path, assignments: list[Assignment]) -> str:
         )
     if not new:
         return "nothing_new"
-    output_dir.mkdir(parents=True, exist_ok=True)
-    state.write_text(json.dumps([*seen, *(item.assignment_id for item in new)]), encoding="utf-8")
+    _write_ids(state, [*seen, *(item.assignment_id for item in new)])
     return f"{len(new)} new"
 
 
@@ -79,6 +110,8 @@ def main() -> None:
             else:
                 result = check_once(output_dir)
             print(f"{time.strftime('%H:%M')} {result}", flush=True)
+        except WatchStateError as error:
+            parser.exit(1, f"{error}\n")
         except Exception as error:
             if once:
                 raise
