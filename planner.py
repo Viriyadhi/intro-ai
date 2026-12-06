@@ -94,7 +94,12 @@ class FixtureModelClient:
                 }
             )
         if system == REVIEW_SYSTEM_PROMPT:
-            if "false positive" not in payload["draft_text"].lower():
+            draft = payload["draft_text"].lower()
+            if not (
+                re.search(r"\bfalse[\s-]+positive\b", draft)
+                and re.search(r"\b(?:legitimate|genuine|real|valid|wanted|normal)\b", draft)
+                and re.search(r"\b(?:spam|junk)\b", draft)
+            ):
                 return json.dumps(
                     {
                         "status": "needs_revision",
@@ -203,17 +208,23 @@ class LMStudioClient:
             raise ModelOutputError(
                 f"Could not reach LM Studio at {self.base_url} within {self.timeout:g}s: {exc}"
             ) from exc
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ModelOutputError("LM Studio reply was not valid UTF-8 JSON.") from exc
         try:
             message = data["choices"][0]["message"]
         except (KeyError, IndexError, TypeError) as exc:
             raise ModelOutputError("LM Studio reply had no message.") from exc
-        content = message.get("content") or ""
+        if not isinstance(message, dict):
+            raise ModelOutputError("LM Studio reply message was not an object.")
+        content = message.get("content")
+        if content is None:
+            content = ""
+        if not isinstance(content, str):
+            raise ModelOutputError("LM Studio reply content was not text.")
         # Observed on the M4 (Qwen3.5-9B MLX, LM Studio, json_schema): content was ""
         # and the JSON answer arrived in reasoning_content. Fall back to it.
         if not content.strip() and isinstance(message.get("reasoning_content"), str):
             content = message["reasoning_content"]
-        if not isinstance(content, str):
-            raise ModelOutputError("LM Studio reply content was not text.")
         return content
 
 
@@ -276,11 +287,15 @@ def _plan_with_client(assignment: Assignment, client: ModelClient) -> Plan:
     requirements = _string_list(reply, "requirements")
     if not requirements:
         raise ModelOutputError("Model reply listed no requirements.")
-    deliverable_format = reply.get("deliverable_format")
+    if "deliverable_format" not in reply:
+        raise ModelOutputError("Model reply is missing deliverable_format.")
+    deliverable_format = reply["deliverable_format"]
     if deliverable_format is not None:
         if not isinstance(deliverable_format, str) or not deliverable_format.strip():
             raise ModelOutputError("Model reply has an invalid deliverable_format.")
         deliverable_format = deliverable_format.strip().lower().lstrip(".")
+        if not deliverable_format:
+            raise ModelOutputError("Model reply has an invalid deliverable_format.")
 
     return Plan(
         assignment_id=assignment.assignment_id,
@@ -359,7 +374,9 @@ def _parse_reply(text: str) -> dict:
 
 
 def _string_list(reply: dict, key: str) -> tuple[str, ...]:
-    value = reply.get(key, [])
+    if key not in reply:
+        raise ModelOutputError(f"Model reply is missing {key}.")
+    value = reply[key]
     if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
         raise ModelOutputError(f"Model reply field {key} must be a list of strings.")
     return tuple(item.strip() for item in value if item.strip())

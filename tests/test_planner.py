@@ -75,6 +75,15 @@ class FakeClientPlannerTests(TestCase):
         self.assertEqual(review.status, "needs_revision")
         self.assertEqual(review.issues, ("Include a false-positive example.",))
 
+    def test_fixture_review_checks_for_more_than_the_keyword(self):
+        plan = plan_assignment(self.assignment)
+        for text, expected in (
+            ("false positive", "needs_revision"),
+            ("A false-positive example is a legitimate newsletter sent to spam.", "ready"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(review_draft(self.assignment, plan, text).status, expected)
+
     def test_live_mode_needs_a_model_id(self):
         with patch.dict(os.environ, {"LMSTUDIO_MODEL": ""}):
             with self.assertRaisesRegex(ValueError, "LMSTUDIO_MODEL"):
@@ -146,6 +155,17 @@ class LMStudioClientTests(TestCase):
             FakeLMStudio.reply = {"choices": [{"message": {"content": plan_reply()}}]}
 
         self.assertEqual(plan.requirements, ("Use one page",))
+
+    def test_malformed_message_and_content_raise_model_output_error(self):
+        for message, expected in (
+            (None, "message was not an object"),
+            ({"content": [{"type": "text", "text": "sample"}]}, "content was not text"),
+            ({"content": False}, "content was not text"),
+        ):
+            with self.subTest(message=message), patch.object(
+                FakeLMStudio, "reply", {"choices": [{"message": message}]}
+            ), self.env(), self.assertRaisesRegex(ModelOutputError, expected):
+                plan_assignment(self.assignment, fixture_mode=False)
 
     def test_json_schema_can_be_turned_off(self):
         with self.env(LMSTUDIO_JSON_SCHEMA="0"):
@@ -230,7 +250,10 @@ class PlanningPromptTests(TestCase):
             json.dumps({"requirements": [], "deliverable_format": "pdf"}),
             json.dumps({"requirements": "Write in English", "deliverable_format": "pdf"}),
             json.dumps({"requirements": ["Write"], "deliverable_format": 7}),
-            json.dumps({"requirements": ["Write"], "missing_inputs": [None]}),
+            json.dumps({"requirements": ["Write"], "deliverable_format": "pdf"}),
+            json.dumps({"requirements": ["Write"], "missing_inputs": []}),
+            json.dumps({"requirements": ["Write"], "deliverable_format": ".", "missing_inputs": []}),
+            json.dumps({"requirements": ["Write"], "deliverable_format": "pdf", "missing_inputs": [None]}),
         ]
         for reply in bad_replies:
             with self.subTest(reply=reply), self.assertRaises(ModelOutputError):
@@ -276,6 +299,7 @@ class ReviewValidationTests(TestCase):
             "",
             "Looks good to me!",
             json.dumps({"status": "approved", "issues": []}),
+            json.dumps({"status": "ready"}),
             json.dumps({"status": "needs_revision", "issues": []}),
             json.dumps({"status": "ready", "issues": ["Fix the title."]}),
             json.dumps({"status": "needs_input", "issues": "Add data."}),
