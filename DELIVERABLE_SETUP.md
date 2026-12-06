@@ -8,7 +8,7 @@
 
 ## Installation
 
-python -m pip install reportlab==4.4.9
+python -m pip install -r requirements.txt
 
 For macOS PDF verification:
 

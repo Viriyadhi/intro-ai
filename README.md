@@ -9,7 +9,7 @@ Use Python 3.10 or newer. Install ReportLab in a local virtual environment, then
 ```sh
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install reportlab==4.4.9
+python -m pip install -r requirements.txt
 python -m unittest discover -s tests -v
 python main.py
 ```
@@ -22,7 +22,7 @@ The offline run uses fixture planning, drafting, and review. It needs no browser
 python main.py --chatgpt-handoff --output-dir artifacts/browser-demo
 ```
 
-The CLI displays the prompt and opens ChatGPT. Start a new chat, send the prompt, and paste the plain-text reply into the CLI. Enter `END_DRAFT` on a line by itself. If review asks for changes, the CLI makes one more prompt with the feedback and the previous draft. Missing inputs pause the run, and a draft that renders to more than one page is rejected before a receipt is issued.
+The CLI displays the prompt and opens ChatGPT. Start a new chat, send the prompt, and paste the plain-text reply into the CLI. Enter `END_DRAFT` on a line by itself. If review asks for changes, the CLI makes one more prompt with the feedback and the previous draft. The fixture reviewer checks for an example using keywords. Use `--lm-studio` to have Qwen assess the draft against the checklist. Missing inputs pause the run, and a draft that renders to more than one page is rejected before a receipt is issued.
 
 ## Run on Kimi’s M4
 
@@ -57,4 +57,19 @@ Read [AGENTS.md](AGENTS.md) before starting. Branch from the shared baseline on 
 
 ## iClass discovery
 
-Fais's watcher can report new assignments from an authenticated iClass session. Follow the instructions in `python monitor.py --help` and `python watch.py --help`. The drafting CLI uses only the synthetic assignment. SQLite and verified iClass submission are future milestones.
+To check iClass once using the read-only watcher, install Playwright in the activated environment and save a session:
+
+```sh
+python -m pip install playwright
+python -m playwright install chromium
+python monitor.py --login
+python watch.py --live --once
+```
+
+If the watcher reports an invalid history file, restore a valid backup or move the file aside before restarting. Starting with empty history can repeat earlier alerts or approval prompts. For an end-to-end classroom demo with a real assignment, start LM Studio as described above, then run:
+
+```sh
+python main.py --iclass
+```
+
+Choose an open assignment by number. Use one whose full instructions are written in iClass and whose text you have permission to share. For this demo, choose one without attachments. The monitor currently captures attachment names only, so the CLI pauses when attachment text is unavailable. The CLI prints Qwen’s checklist and opens ChatGPT with a prompt ready to copy from the terminal. Review the prompt, send it manually, paste the reply back, and finish with `END_DRAFT`. Qwen reviews it and the CLI prints the reviewed draft. This mode stops at the reviewed text. The synthetic demo produces the PDF and simulated receipt.
