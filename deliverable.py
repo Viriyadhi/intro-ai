@@ -78,8 +78,7 @@ def _build_drafting_payload(
                             if value.strip()},
         "revision_notes": [note for note in revision_notes if note.strip()],
     }
-    # Check individual free-text fields before JSON escaping. Known local paths and the
-    # configured API key must never be accidentally included in the drafting prompt.
+    # Check for known secrets before JSON escaping can change how they appear.
     texts = [assignment.title, assignment.description, *plan.requirements,
              plan.deliverable_format or "", *payload["supplied_inputs"],
              *payload["supplied_inputs"].values(), *payload["revision_notes"]]
@@ -194,7 +193,6 @@ def _draft_with_fake_provider(
             "that is incorrectly sent to the spam folder.\n"
         )
 
-    # Keep supplied evidence local and deterministic; do not invent missing facts.
     inputs = [f"{name}: {value.strip()}" for name, value in sorted(supplied_inputs.items())
               if value.strip()]
     if inputs:
@@ -206,7 +204,7 @@ def render_pdf(draft_text: str, output_path: Path, *, max_pages: int | None = No
     """Render plain text within the optional page limit before writing the PDF."""
     if not draft_text.strip():
         raise ValueError("Cannot render an empty draft.")
-    # The demo font covers WinAnsi. Reject unsupported text before rendering.
+    # The bundled demo font covers WinAnsi.
     try:
         draft_text.encode("cp1252")
     except UnicodeEncodeError as exc:

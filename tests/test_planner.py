@@ -234,7 +234,7 @@ class PlanningPromptTests(TestCase):
 
         self.assertEqual(plan.missing_inputs, ("your participation details",))
         self.assertEqual(review, Review("needs_input", ("Provide your participation details.",)))
-        self.assertEqual(len(client.calls), 1)  # review did not call the model
+        self.assertEqual(len(client.calls), 1)
 
     def test_format_is_normalised_and_fenced_or_thinking_replies_parse(self):
         reply = "<think>checking</think>\n```json\n" + plan_reply(fmt=".PDF") + "\n```"

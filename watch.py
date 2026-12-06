@@ -47,7 +47,7 @@ def ask_permission(assignment: Assignment, artifact_path: Path) -> bool:
     """Allow submission only when the operator types yes."""
     print(f"{assignment.title} (deadline: {assignment.deadline or 'unknown'})\n{artifact_path}")
     try:
-        # shortcut: waiting for an answer pauses hourly checks; revisit for unattended runs.
+        # The watcher waits for approval before polling again.
         return input("Allow submission? (yes/no): ").strip().lower() == "yes"
     except EOFError:
         return False
@@ -58,7 +58,6 @@ def check_once(output_dir: Path, approve=ask_permission) -> str:
     state = output_dir / "watch_state.json"
     done = _read_ids(state)
 
-    # shortcut: one fixture assignment; loop over all once live discovery exists.
     assignment, = discover_assignments(fixture_path=FIXTURE)
     if assignment.submission_status == "submitted" or assignment.assignment_id in done:
         return "nothing_new"

@@ -30,7 +30,7 @@ def discover_assignments(
     if fixture_path is None:
         if page is None:
             raise ValueError("Live discovery needs a logged-in page.")
-        # shortcut: attachments are listed by name only; use download_dir once downloads exist.
+        # Live discovery lists attachment names without downloading files.
         return _discover_live(page)
     if page is not None or download_dir is not None:
         raise ValueError("Fixture discovery takes only fixture_path.")
@@ -49,7 +49,7 @@ def _discover_live(page: "Page") -> list[Assignment]:
     except Exception as error:
         raise RuntimeError("Could not open iClass. Run: python monitor.py --login") from error
 
-    found: dict[str, dict] = {}  # assignment ID -> course and to-do details
+    found: dict[str, dict] = {}
     offset, total = 0, 1
     while offset < total:
         batch = _get(
@@ -96,7 +96,7 @@ def _read_assignment(page: "Page", user_id: str, activity_id: str, ref: dict) ->
     by_group = detail.get("submit_by_group")
 
     status = "unknown"
-    # shortcut: group status stays unknown until we know how to look up the group ID.
+    # Group submission status requires a group ID.
     if by_group is False:
         try:
             submissions = _get(

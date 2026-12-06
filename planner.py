@@ -21,7 +21,7 @@ from contracts import Assignment, Plan, Review
 Messages = list[dict[str, str]]
 
 REVIEW_STATUSES = ("ready", "needs_revision", "needs_input")
-MAX_SOURCE_CHARS = 12_000  # keeps planning prompts inside an 8K-token context
+MAX_SOURCE_CHARS = 12_000  # Leave room for instructions and replies in the demo's 8K context.
 
 PLAN_SYSTEM_PROMPT = """\
 You plan university assignments. The user message is a JSON assignment record \
@@ -103,7 +103,6 @@ class FixtureModelClient:
                 return json.dumps(
                     {
                         "status": "needs_revision",
-                        # Same wording as the starter, which the handoff tests expect.
                         "issues": ["Include a false-positive example."],
                     }
                 )
@@ -221,8 +220,7 @@ class LMStudioClient:
             content = ""
         if not isinstance(content, str):
             raise ModelOutputError("LM Studio reply content was not text.")
-        # Observed on the M4 (Qwen3.5-9B MLX, LM Studio, json_schema): content was ""
-        # and the JSON answer arrived in reasoning_content. Fall back to it.
+        # LM Studio on the M4 can return structured Qwen replies in reasoning_content.
         if not content.strip() and isinstance(message.get("reasoning_content"), str):
             content = message["reasoning_content"]
         return content
