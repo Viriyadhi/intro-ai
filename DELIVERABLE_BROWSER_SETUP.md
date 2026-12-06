@@ -20,13 +20,11 @@ artifact_path = render_pdf(draft, output_path)
 The CLI displays the prompt, opens https://chatgpt.com/, and waits for the
 operator to start a new chat, send the prompt and paste the reply. Finish with
 `END_DRAFT` on a line by itself. Blank replies, EOF, cancellation and browser
-failure are errors, not successful drafts. On revision call the same function
-with review issues; if necessary supply the previous approved draft as an
-explicit input. Resolve missing-input plans with Kimi/Viri before review.
+failure stop the run. If Qwen requests a revision, the CLI includes its feedback
+and the previous draft in the next prompt.
 
-The existing `draft_assignment(..., fixture_mode=True)` stays offline; False
-still selects the optional OpenAI API adapter. PDF rendering is unchanged.
-No automatic posting, browser scraping, clipboard access or submission occurs.
+`draft_assignment(..., fixture_mode=True)` uses the offline fixture.
+`fixture_mode=False` selects the optional OpenAI API adapter.
 
 ```sh
 python -m unittest discover -s tests -p test_browser_drafting.py -v

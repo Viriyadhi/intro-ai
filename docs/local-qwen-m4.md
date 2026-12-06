@@ -26,14 +26,14 @@ export LMSTUDIO_MODEL="<model id from lms ps>"
 python3 planner.py
 ```
 
-It runs one planning call and two review calls on the synthetic spam-filter fixture and prints the elapsed time for each. Expected: a plan with requirements and `pdf`, `ready` for `fixtures/draft_demo.txt`, and `needs_revision` for the same draft without its false-positive paragraph. Exit code 0 means all three matched.
+The smoke test prints one plan, two review results, and their timings. Exit code 0 means the plan parsed and both review statuses matched. Check the printed plan for `pdf`, the expected requirements, and an empty `missing_inputs` list before running the full demo.
 
 Offline checks (no LM Studio): `python3 -m unittest discover -s tests -v` and `python3 main.py`.
 
 ## For Viri: using Qwen in the pipeline
 
 - Signatures are unchanged: `plan_assignment(assignment, *, fixture_mode=True)` and `review_draft(assignment, plan, draft_text, *, fixture_mode=True)`.
-- Set `LMSTUDIO_MODEL` and run `python3 main.py --lm-studio --chatgpt-handoff` to use Qwen for planning and review. Without `--lm-studio`, the CLI uses the fake model client.
+- Set `LMSTUDIO_MODEL` and run `python3 main.py --lm-studio --chatgpt-handoff` for the synthetic demo with Qwen. The `--iclass` mode uses Qwen automatically.
 - Errors: an unreachable server, an HTTP error, or an invalid model reply raises `planner.ModelOutputError`, a subclass of `ValueError`. The handoff CLI's existing `except ValueError` prints it and exits 1.
 - Review behavior: missing inputs in the plan give `needs_input` with "Provide …" issues and no model call. An empty draft gives `needs_revision`. Otherwise Qwen decides, and each issue is one instruction that can go straight into the revision prompt.
 - Unreadable attachments (no extracted text) become missing inputs, because the record does not say which attachments are required.
@@ -71,7 +71,7 @@ Second run, same setup, iClass open in the browser: all three validated.
 
 No resource problems were reported for this run. Memory pressure was not measured.
 
-### Not verified
+### Outside the tests above
 
 - The GGUF Q4_K_M build.
 - `main.py --lm-studio --chatgpt-handoff` end to end on the M4.

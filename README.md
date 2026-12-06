@@ -46,12 +46,12 @@ pdftotext artifacts/m4-demo/demo-001.pdf -
 
 Read [AGENTS.md](AGENTS.md) before starting. Branch from the shared baseline on `develop`.
 
-| Owner | Branch | Interfaces |
-| --- | --- | --- |
-| Fais | `feat/iclass-monitor` | `monitor.discover_assignments(*, fixture_path=None, page=None, download_dir=None)` returns `list[Assignment]`. |
-| Kimi | `feat/local-qwen` | `planner.plan_assignment(assignment, *, fixture_mode=True)` returns `Plan`. `planner.review_draft(assignment, plan, draft_text, *, fixture_mode=True)` returns `Review`. |
-| Yehuda | `feat/draft-and-pdf` | `deliverable.draft_assignment(assignment, plan, supplied_inputs, revision_notes=(), *, fixture_mode=True)` returns text. `deliverable.draft_assignment_in_browser(assignment, plan, supplied_inputs, revision_notes=())` returns pasted text. `deliverable.render_pdf(draft_text, output_path, *, max_pages=None)` returns a `Path`. |
-| Viri | Starter and integration | `main.run_demo(output_dir, approve=None, *, chatgpt_handoff=False, lm_studio=False)` returns a `Receipt` or `None` if approval is declined. `submit.submit_assignment(assignment, artifact_path)` simulates submission in the starter. |
+| Owner | Interfaces |
+| --- | --- |
+| Fais | `monitor.discover_assignments(*, fixture_path=None, page=None, download_dir=None)` returns `list[Assignment]`. The `download_dir` parameter is reserved for attachment downloads. |
+| Kimi | `planner.plan_assignment(assignment, *, fixture_mode=True)` returns `Plan`. `planner.review_draft(assignment, plan, draft_text, *, fixture_mode=True)` returns `Review`. |
+| Yehuda | `deliverable.draft_assignment(assignment, plan, supplied_inputs, revision_notes=(), *, fixture_mode=True)` returns text. `deliverable.draft_assignment_in_browser(assignment, plan, supplied_inputs, revision_notes=())` returns pasted text. `deliverable.render_pdf(draft_text, output_path, *, max_pages=None)` returns a `Path`. |
+| Viri | `main.run_demo(output_dir, approve=None, *, chatgpt_handoff=False, lm_studio=False)` returns a `Receipt` or `None` if approval is declined. `submit.submit_assignment(assignment, artifact_path)` simulates submission. |
 
 `contracts.py` defines the shared records. Use ISO 8601 deadlines with an offset where available and `None` when unknown. Use `unknown` when the submission status is unavailable. Keep fixture mode runnable throughout integration.
 

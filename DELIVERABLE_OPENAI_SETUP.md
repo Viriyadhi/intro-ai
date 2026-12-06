@@ -51,6 +51,5 @@ print("Synthetic cloud draft received:", bool(draft.strip()))
 PY
 ```
 
-The current starter pipeline still defaults to fixture mode. Viri owns switching the
-pipeline to live mode and handling review/retry decisions. The PDF renderer still uses
-WinAnsi-compatible text; multilingual output is not yet supported by it.
+The CLI uses the fixture or manual browser handoff for drafting. The optional OpenAI
+adapter is called directly as shown above. The PDF renderer accepts WinAnsi text.
