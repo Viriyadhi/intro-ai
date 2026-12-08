@@ -4,11 +4,11 @@ Introduction to AI group project for Tamkang University's iClass (TronClass). Th
 
 ## Architecture
 
-The synchronous CLI in `main.py` coordinates planning, drafting, and review. Playwright reads iClass, and the watcher stores its history in JSON. Qwen produces the checklist and reviews draft text through LM Studio. The M4 rehearsal used the Qwen3.5-9B MLX 4-bit build.
+The synchronous CLI in `main.py` coordinates planning, drafting, and review. Playwright reads iClass, and the watcher stores its history in JSON. Qwen produces the checklist, drafts, and reviews through local LM Studio. The M4 rehearsal used the Qwen3.5-9B MLX 4-bit build.
 
-For browser drafting, the CLI prints a prompt and opens ChatGPT. The operator sends the prompt and pastes the reply. If input is missing, pause and report what is needed. If review requests a revision, include its issues and the previous draft in the next prompt.
+If input is missing, pause and report what is needed. If review requests a revision, include its issues and the previous draft in the next prompt.
 
-The live iClass demo ends with reviewed text. The offline fixture demo renders a PDF and issues a simulated receipt without browser or model access. SQLite and verified iClass submission are future work. Run the suite with `python -m unittest discover -s tests`.
+The live iClass demo ends with reviewed text. The offline fixture demo renders a PDF and issues a simulated receipt without browser or model access. The unattended pilot stores state in SQLite and supports opt-in submission for instructor-approved test assignments. Run the suite with `python -m unittest discover -s tests`.
 
 ## Ownership
 
@@ -25,7 +25,7 @@ Expected handoff shapes:
 
 - **Assignment** carries assignment ID, course, title, URL, deadline with an offset when known, description, assignment type, submission status, and attachments. Attachments can include name, local path, and extracted text. Preserve unknown values.
 - **Plan** carries assignment ID, requirements, deliverable format, and missing inputs.
-- **Review** carries a status of `ready`, `needs_revision`, or `needs_input`, plus actionable issues. Qwen reviews the pasted draft as plain text. Write each issue as one concrete change, so the CLI can copy the issues into the revision prompt unchanged.
+- **Review** carries a status of `ready`, `needs_revision`, or `needs_input`, plus actionable issues. Qwen reviews the plain-text draft. Write each issue as one concrete change, so the CLI can copy the issues into the revision prompt unchanged.
 - **Deliverable** passes draft text to review. Rendering returns the finished PDF path when called.
 - **Receipt** records the submission outcome and whether it came from a mock or live environment.
 
@@ -47,4 +47,4 @@ Expected handoff shapes:
 ## Merge workflow
 
 - Bring each PR up to date with `develop` and rerun the module tests and offline fixture demo before merging. Check the PDF and simulated receipt.
-- For an M4 rehearsal, verify live discovery and the ChatGPT handoff with an approved assignment. Run the fixture demo separately to verify PDF rendering and the simulated receipt. Record the commit, test commands, and results.
+- For an M4 rehearsal, verify live discovery and local Qwen drafting with an approved assignment. Run the fixture demo separately to verify PDF rendering and the simulated receipt. Record the commit, test commands, and results.
