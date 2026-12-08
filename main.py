@@ -1,4 +1,4 @@
-"""Run the iClass demo offline or with a manual ChatGPT drafting handoff."""
+"""Run the iClass demo with offline fixtures or local Qwen."""
 
 import argparse
 from collections.abc import Callable
@@ -6,9 +6,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from contracts import Assignment, Plan, Receipt
-from deliverable import draft_assignment, draft_assignment_in_browser, render_pdf
+from deliverable import draft_and_review, render_pdf
 from monitor import discover_assignments, discover_with_saved_login
-from planner import plan_assignment, review_draft
+from planner import LMStudioClient, ModelClient, plan_assignment
 from submit import submit_assignment
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "assignment_demo.json"
@@ -18,45 +18,39 @@ def run_demo(
     output_dir: Path,
     approve: Callable[[Assignment, Path], bool] | None = None,
     *,
-    chatgpt_handoff: bool = False,
     lm_studio: bool = False,
 ) -> Receipt | None:
     """Run the demo and return no receipt if the approval callback declines."""
     assignment, = discover_assignments(fixture_path=FIXTURE)
-    plan = _make_plan(assignment, fixture_mode=not lm_studio)
+    client = LMStudioClient.from_env(local_only=True) if lm_studio else None
+    if client is not None:
+        print(f"Planning with local Qwen for {assignment.title}...", flush=True)
+    plan = _make_plan(assignment, client=client)
     if plan.deliverable_format != "pdf":
         raise ValueError(f"Unsupported deliverable format: {plan.deliverable_format}")
-    draft = _draft_and_review(
-        assignment, plan, chatgpt_handoff=chatgpt_handoff, fixture_mode=not lm_studio
-    )
+    draft = _reviewed_text(assignment, plan, client=client)
     artifact_path = render_pdf(draft, output_dir / f"{assignment.assignment_id}.pdf", max_pages=1)
     if approve is not None and not approve(assignment, artifact_path):
         return None
     return submit_assignment(assignment, artifact_path)
 
 
-def _make_plan(assignment: Assignment, *, fixture_mode: bool) -> Plan:
-    plan = plan_assignment(assignment, fixture_mode=fixture_mode)
+def _make_plan(assignment: Assignment, *, client: ModelClient | None) -> Plan:
+    plan = plan_assignment(assignment, client=client)
     if plan.missing_inputs:
         raise ValueError(f"Missing required inputs: {', '.join(plan.missing_inputs)}")
     return plan
 
 
-def _draft_and_review(
-    assignment: Assignment, plan: Plan, *, chatgpt_handoff: bool, fixture_mode: bool
+def _reviewed_text(
+    assignment: Assignment, plan: Plan, *, client: ModelClient | None,
 ) -> str:
-    if chatgpt_handoff:
-        draft = draft_assignment_in_browser(assignment, plan, supplied_inputs={})
-    else:
-        draft = draft_assignment(assignment, plan, supplied_inputs={}, fixture_mode=True)
-
-    review = review_draft(assignment, plan, draft, fixture_mode=fixture_mode)
-    if chatgpt_handoff and review.status == "needs_revision":
-        draft = draft_assignment_in_browser(
-            assignment, plan, supplied_inputs={"Previous draft": draft},
-            revision_notes=review.issues,
-        )
-        review = review_draft(assignment, plan, draft, fixture_mode=fixture_mode)
+    if client is not None:
+        print("Qwen's checklist:")
+        for requirement in plan.requirements:
+            print(f"- {requirement}")
+        print("Drafting and reviewing with local Qwen...", flush=True)
+    draft, review = draft_and_review(assignment, plan, client=client)
     if review.status != "ready":
         raise ValueError(f"Review status {review.status}: {', '.join(review.issues)}")
     return draft
@@ -86,11 +80,9 @@ def _choose_iclass_assignment() -> Assignment:
 def run_iclass_demo() -> None:
     assignment = _choose_iclass_assignment()
     print(f"Planning with LM Studio for {assignment.title}...", flush=True)
-    plan = _make_plan(assignment, fixture_mode=False)
-    print("Qwen's checklist:")
-    for requirement in plan.requirements:
-        print(f"- {requirement}")
-    draft = _draft_and_review(assignment, plan, chatgpt_handoff=True, fixture_mode=False)
+    client = LMStudioClient.from_env(local_only=True)
+    plan = _make_plan(assignment, client=client)
+    draft = _reviewed_text(assignment, plan, client=client)
     print(f"\nReviewed draft for {assignment.title}\n")
     print(draft)
 
@@ -103,26 +95,19 @@ def main() -> None:
     )
     parser.add_argument(
         "--iclass", action="store_true",
-        help="Choose a real iClass assignment, plan with LM Studio, and draft with ChatGPT.",
-    )
-    parser.add_argument(
-        "--chatgpt-handoff",
-        action="store_true",
-        help="Open ChatGPT and accept pasted draft text for the synthetic assignment.",
+        help="Choose a real iClass assignment and use local Qwen to draft and review.",
     )
     parser.add_argument(
         "--lm-studio",
         action="store_true",
-        help="Use LM Studio for planning and review.",
+        help="Use local Qwen for planning, drafting, and review.",
     )
     args = parser.parse_args()
     try:
         if args.iclass:
             run_iclass_demo()
             return
-        receipt = run_demo(
-            args.output_dir, chatgpt_handoff=args.chatgpt_handoff, lm_studio=args.lm_studio
-        )
+        receipt = run_demo(args.output_dir, lm_studio=args.lm_studio)
     except (RuntimeError, ValueError) as exc:
         parser.exit(1, f"{exc}\n")
 

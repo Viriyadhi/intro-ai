@@ -14,6 +14,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
 from typing import Protocol
 
 from contracts import Assignment, Plan, Review
@@ -110,13 +111,16 @@ class FixtureModelClient:
         raise ValueError("Unknown request.")
 
 
-def plan_assignment(assignment: Assignment, *, fixture_mode: bool = True) -> Plan:
+def plan_assignment(
+    assignment: Assignment, *, fixture_mode: bool = True, client: ModelClient | None = None,
+) -> Plan:
     """Return the checklist for the supplied assignment."""
-    return _plan_with_client(assignment, _client_for(fixture_mode))
+    return _plan_with_client(assignment, client if client is not None else _client_for(fixture_mode))
 
 
 def review_draft(
-    assignment: Assignment, plan: Plan, draft_text: str, *, fixture_mode: bool = True
+    assignment: Assignment, plan: Plan, draft_text: str, *, fixture_mode: bool = True,
+    client: ModelClient | None = None,
 ) -> Review:
     """Return a review result with issues the caller can act on."""
     if plan.assignment_id != assignment.assignment_id:
@@ -125,7 +129,8 @@ def review_draft(
         return Review("needs_input", tuple(f"Provide {item}." for item in plan.missing_inputs))
     if not draft_text.strip():
         return Review("needs_revision", ("Paste the full draft text. The draft was empty.",))
-    return _review_with_client(assignment, plan, draft_text, _client_for(fixture_mode))
+    return _review_with_client(assignment, plan, draft_text,
+                               client if client is not None else _client_for(fixture_mode))
 
 
 PLAN_SCHEMA = {
@@ -147,6 +152,11 @@ REVIEW_SCHEMA = {
 }
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 class LMStudioClient:
     """Calls LM Studio's OpenAI-compatible POST /v1/chat/completions, one request at a time.
 
@@ -164,21 +174,31 @@ class LMStudioClient:
         self.model = model
         self.timeout = timeout
         self.json_schema = json_schema
+        self._open = urllib.request.urlopen
 
     @classmethod
-    def from_env(cls) -> "LMStudioClient":
+    def from_env(cls, *, local_only: bool = False) -> "LMStudioClient":
         model = os.environ.get("LMSTUDIO_MODEL", "").strip()
         if not model:
             raise ValueError(
                 "Set LMSTUDIO_MODEL to the model ID from `lms ps` or "
                 "http://localhost:1234/v1/models."
             )
-        return cls(
+        client = cls(
             base_url=os.environ.get("LMSTUDIO_BASE_URL", "http://localhost:1234/v1"),
             model=model,
             timeout=float(os.environ.get("LMSTUDIO_TIMEOUT", "180")),
             json_schema=os.environ.get("LMSTUDIO_JSON_SCHEMA", "1") != "0",
         )
+
+        if local_only:
+            url = urlsplit(client.base_url)
+            if (url.scheme not in {"http", "https"}
+                    or url.hostname not in {"localhost", "127.0.0.1", "::1"}):
+                raise ValueError("Unattended Qwen needs a loopback LMSTUDIO_BASE_URL.")
+            # The unattended local route must stay on this machine even with a system proxy.
+            client._open = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect()).open
+        return client
 
     def complete(self, messages: Messages) -> str:
         body: dict = {"model": self.model, "messages": messages, "temperature": 0, "stream": False}
@@ -197,7 +217,7 @@ class LMStudioClient:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            with self._open(request, timeout=self.timeout) as response:
                 data = json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             with exc:
@@ -221,13 +241,13 @@ class LMStudioClient:
         if not isinstance(content, str):
             raise ModelOutputError("LM Studio reply content was not text.")
         # LM Studio on the M4 can return structured Qwen replies in reasoning_content.
-        if not content.strip() and isinstance(message.get("reasoning_content"), str):
+        if schema and not content.strip() and isinstance(message.get("reasoning_content"), str):
             content = message["reasoning_content"]
         return content
 
 
 def _client_for(fixture_mode: bool) -> ModelClient:
-    return FixtureModelClient() if fixture_mode else LMStudioClient.from_env()
+    return FixtureModelClient() if fixture_mode else LMStudioClient.from_env(local_only=True)
 
 
 def _smoke_test() -> int:
@@ -241,7 +261,7 @@ def _smoke_test() -> int:
     good_draft = (root / "fixtures" / "draft_demo.txt").read_text(encoding="utf-8")
     weak_draft = good_draft.split("A false positive")[0].strip() + "\n"
     try:
-        client = LMStudioClient.from_env()
+        client = LMStudioClient.from_env(local_only=True)
     except ValueError as exc:
         print(f"FAIL  setup: {exc}")
         return 1
