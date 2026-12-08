@@ -262,6 +262,12 @@ def approved_course(db, adapter, *, choose_again=False):
 def eligibility(item):
     if item is None:
         return "Assignment unavailable from discovery."
+    if item.assignment_type == "group":
+        return "Group assignment. Automatic submission supports individual assignments only."
+    if item.assignment_type != "personal":
+        return "iClass did not confirm whether this is an individual assignment."
+    if item.submission_status == "unknown":
+        return "iClass did not confirm the submission status. Will recheck on the next poll."
     if item.submission_status != "not_submitted":
         return f"Submission status is {item.submission_status}."
     try:
@@ -272,8 +278,6 @@ def eligibility(item):
         return "A deadline with a time zone is required."
     if deadline <= utcnow():
         return "The deadline has passed."
-    if item.assignment_type != "personal":
-        return "Only individual assignments are supported."
     return ""
 
 

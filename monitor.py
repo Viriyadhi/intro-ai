@@ -109,14 +109,19 @@ def _read_assignment(page: "Page", user_id: str, activity_id: str, ref: dict) ->
             f"Deadline disagreement for {activity_id}: to-do {ref['end_time']}, detail {end}"
         )
     by_group = detail.get("submit_by_group")
+    assignment_type = "group" if by_group is True else "personal" if by_group is False else "unknown"
 
     status = "unknown"
     # Group submission status requires a group ID.
-    if by_group is False:
+    if assignment_type == "personal":
         try:
             submissions = submission_history(page, user_id, activity_id)
-            done = any(item.get("is_draft") is False for item in submissions)
-            status = "submitted" if done else "not_submitted"
+            if any(item.get("is_draft") is False for item in submissions):
+                status = "submitted"
+            elif all(item.get("is_draft") is True for item in submissions):
+                status = "not_submitted"
+            else:
+                raise ValueError("iClass history did not identify draft or final submissions.")
         except Exception as error:
             warnings.warn(f"Submission status unknown for {activity_id}: {error}")
 
@@ -127,7 +132,7 @@ def _read_assignment(page: "Page", user_id: str, activity_id: str, ref: dict) ->
         url=f"{BASE}/course/{detail['course_id']}/learning-activity#/{activity_id}",
         deadline=_taiwan_time(end or ref.get("end_time")),
         description=_plain_text((detail.get("data") or {}).get("description") or ""),
-        assignment_type={True: "group", False: "personal"}.get(by_group, "unknown"),
+        assignment_type=assignment_type,
         submission_status=status,
         attachments=tuple(Attachment(name=item["name"]) for item in detail.get("uploads") or ()),
     )

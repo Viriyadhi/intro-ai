@@ -366,6 +366,19 @@ class PilotTests(TestCase):
         self.model.assert_not_called()
         self.assertFalse(self.lms.uploads)
 
+    def test_unknown_status_explains_why_each_assignment_is_skipped(self):
+        for assignment_type, reason in [
+            ("group", "Group assignment."),
+            ("unknown", "did not confirm whether this is an individual assignment"),
+            ("personal", "Will recheck on the next poll"),
+        ]:
+            with self.subTest(assignment_type=assignment_type):
+                self.lms.items = [replace(self.item, assignment_type=assignment_type,
+                                          submission_status="unknown")]
+                self.assertIn(reason, self.run_poll()[self.id])
+        self.model.assert_not_called()
+        self.assertFalse(self.lms.uploads)
+
     def test_live_boundary_keeps_reviewed_artifact_without_attempt_or_receipt(self):
         self.lms = pilot.LiveIClass()
         with patch.object(self.lms, "discover", return_value=[self.item]), patch.object(

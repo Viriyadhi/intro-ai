@@ -84,6 +84,24 @@ class LiveDiscoveryTests(TestCase):
         self.assertEqual((second.assignment_type, second.submission_status), ("group", "unknown"))
         self.assertEqual(first.attachments[0].name, "brief.docx")
 
+    def test_unreadable_individual_history_keeps_status_unknown(self):
+        page = FakePage()
+        history_path = "/api/activities/1/students/5/submission_list"
+        page.routes[history_path] = {"list": [{"id": 22}]}
+        with self.assertWarnsRegex(UserWarning, "did not identify draft or final"):
+            first, _ = discover_assignments(page=page)
+        self.assertEqual((first.assignment_type, first.submission_status), ("personal", "unknown"))
+
+        def get(url):
+            if url == BASE + history_path:
+                return SimpleNamespace(ok=False, status=403)
+            return page.get(url)
+
+        with patch.object(page.request, "get", side_effect=get), self.assertWarnsRegex(
+                UserWarning, "Submission status unknown for 1: iClass returned HTTP 403"):
+            first, _ = discover_assignments(page=page)
+        self.assertEqual(first.submission_status, "unknown")
+
     def test_todo_deadline_fills_missing_detail_and_mixed_ids_are_deduplicated(self):
         page = FakePage()
         page.routes["/api/todos"]["todo_list"] = [{
