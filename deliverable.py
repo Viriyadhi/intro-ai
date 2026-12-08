@@ -1,16 +1,14 @@
 """Yehuda owns drafting and PDF rendering."""
 
 import json
-import math
-import os
 import re
-import webbrowser
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from io import BytesIO
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-from contracts import Assignment, Plan
+from contracts import Assignment, Plan, Review
+from planner import ModelClient, review_draft
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
@@ -20,14 +18,9 @@ def draft_assignment(
     plan: Plan,
     supplied_inputs: Mapping[str, str],
     revision_notes: Sequence[str] = (),
-    *,
-    fixture_mode: bool = True,
 ) -> str:
-    """Return draft text for local review."""
+    """Return the synthetic draft for the offline demo."""
     _validate_drafting_inputs(assignment, plan, supplied_inputs)
-    if not fixture_mode:
-        return _draft_with_openai(assignment, plan, supplied_inputs, revision_notes)
-
     return _draft_with_fake_provider(assignment, supplied_inputs, revision_notes)
 
 
@@ -48,28 +41,16 @@ _DRAFT_INSTRUCTIONS = (
     "Return only the draft, not a submission or review decision."
 )
 
-# A backstop for common accidental disclosures, not a general secret detector.
-_PRIVATE_TEXT = re.compile(
-    r"\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]+)"
-    r"|\b(?:authorization|cookie|set-cookie|api[_ -]?key|password|session[_ -]?(?:id|token))\s*[:=]"
-    r"|\bBearer\s+[A-Za-z0-9._~-]+"
-    r"|(?:^|[\s\"'])/(?:Users|home|tmp|var|mnt|private|Volumes|etc)/"
-    r"|\b[A-Za-z]:[\\/]"
-    r"|file://|https?://[^\s]*iclass",
-    re.IGNORECASE,
-)
-
-
 def _build_drafting_payload(
     assignment: Assignment,
     plan: Plan,
     supplied_inputs: Mapping[str, str],
     revision_notes: Sequence[str],
 ) -> dict:
-    """Build the shared, caller-approved payload without private record metadata."""
+    """Build the drafting payload without private record metadata."""
     _validate_drafting_inputs(assignment, plan, supplied_inputs)
     # Do not serialize Assignment or Attachment records: they include private metadata.
-    payload = {
+    return {
         "title": assignment.title,
         "description": assignment.description,
         "requirements": list(plan.requirements),
@@ -78,99 +59,53 @@ def _build_drafting_payload(
                             if value.strip()},
         "revision_notes": [note for note in revision_notes if note.strip()],
     }
-    # Check for known secrets before JSON escaping can change how they appear.
-    texts = [assignment.title, assignment.description, *plan.requirements,
-             plan.deliverable_format or "", *payload["supplied_inputs"],
-             *payload["supplied_inputs"].values(), *payload["revision_notes"]]
-    private_values = [os.environ.get("OPENAI_API_KEY", "").strip(), assignment.url, *(a.local_path for a in assignment.attachments)]
-    if any(_PRIVATE_TEXT.search(text) or any(value and value in text for value in private_values)
-           for text in texts):
-        raise ValueError("Drafting input contains potentially private data; sanitize it first.")
-
-    return payload
 
 
-def draft_assignment_in_browser(
-    assignment: Assignment,
-    plan: Plan,
-    supplied_inputs: Mapping[str, str],
-    revision_notes: Sequence[str] = (),
+def draft_with_local_model(
+    client: ModelClient, assignment: Assignment, plan: Plan,
+    supplied_inputs: Mapping[str, str], revision_notes: Sequence[str] = (),
+    *, max_tokens: int | None = None,
 ) -> str:
-    """Display a prompt and collect an operator-pasted draft for local review."""
     payload = _build_drafting_payload(assignment, plan, supplied_inputs, revision_notes)
-    prompt = _DRAFT_INSTRUCTIONS + "\n\nAssignment data:\n" + json.dumps(
-        payload, ensure_ascii=False, indent=2
-    )
-    print("Review the prompt for permitted content before sending it to ChatGPT.")
-    print(prompt)
-    try:
-        opened = webbrowser.open("https://chatgpt.com/")
-    except (OSError, webbrowser.Error):
-        raise RuntimeError("Could not open ChatGPT in the browser.") from None
-    if not opened:
-        raise RuntimeError("Could not open ChatGPT in the browser.")
-    print("Start a new chat, send the prompt, then paste the reply below.")
-    print("Finish with a separate line containing only END_DRAFT.")
-    lines = []
-    try:
-        while True:
-            line = input()
-            if line in ("END_DRAFT", ".done"):
-                break
-            lines.append(line)
-    except (EOFError, KeyboardInterrupt):
-        raise RuntimeError("Browser drafting was cancelled before completion.") from None
-    draft = "\n".join(lines).strip()
-    if not draft:
-        raise ValueError("Browser handoff returned an empty draft.")
+    messages = [
+        {"role": "system", "content": _DRAFT_INSTRUCTIONS},
+        {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
+    ]
+    if max_tokens is None:
+        reply = client.complete(messages)
+    else:
+        reply = client.complete(messages, max_tokens=max_tokens)
+    draft = re.sub(r"<think>.*?</think>", "", reply, flags=re.DOTALL).strip()
+    if not draft or "<think>" in draft or "</think>" in draft:
+        raise ValueError("Qwen did not return a complete plain-text draft.")
     return draft
 
 
-def _draft_with_openai(
-    assignment: Assignment,
-    plan: Plan,
-    supplied_inputs: Mapping[str, str],
-    revision_notes: Sequence[str],
-) -> str:
-    """Call the synchronous Responses API with caller-approved text only."""
-    key = os.environ.get("OPENAI_API_KEY", "").strip()
-    model = os.environ.get("OPENAI_MODEL", "").strip()
-    if not key or not model:
-        raise ValueError("Configure OPENAI_API_KEY and OPENAI_MODEL for cloud drafting.")
-    try:
-        timeout = float(os.environ.get("OPENAI_TIMEOUT_SECONDS", "30"))
-        if not math.isfinite(timeout) or timeout <= 0:
-            raise ValueError
-    except ValueError:
-        raise ValueError("OPENAI_TIMEOUT_SECONDS must be a positive finite number.") from None
-    if os.environ.get("OPENAI_LOG", "").lower() in {"debug", "info"}:
-        raise ValueError("Disable verbose OpenAI SDK logging before drafting.")
-
-    payload = _build_drafting_payload(assignment, plan, supplied_inputs, revision_notes)
-
-    try:
-        from openai import APIError, APITimeoutError, OpenAI
-    except ImportError:
-        raise RuntimeError("Install the OpenAI Python SDK for cloud drafting.") from None
-
-    try:
-        with OpenAI(api_key=key, base_url="https://api.openai.com/v1",
-                    timeout=timeout, max_retries=0) as client:
-            response = client.responses.create(
-                model=model, instructions=_DRAFT_INSTRUCTIONS,
-                input=json.dumps(payload, ensure_ascii=False),
-                store=False, max_output_tokens=1200,
+def draft_and_review(
+    assignment: Assignment, plan: Plan, *, client: ModelClient | None = None,
+    draft_max_tokens: int | None = None, report_progress: Callable[[str], None] | None = None,
+) -> tuple[str, Review]:
+    """Run up to two local drafting attempts, or use the offline fixture."""
+    supplied_inputs = {}
+    issues = ()
+    for attempt in range(2):
+        if report_progress is not None:
+            report_progress("Revising with local Qwen..." if attempt else "Drafting with local Qwen...")
+        if client is None:
+            draft = draft_assignment(assignment, plan, supplied_inputs, issues)
+        else:
+            draft = draft_with_local_model(
+                client, assignment, plan, supplied_inputs, issues, max_tokens=draft_max_tokens,
             )
-    except APITimeoutError:
-        raise TimeoutError("OpenAI drafting request timed out.") from None
-    except APIError:
-        raise RuntimeError("OpenAI drafting request failed.") from None
-    if response.status != "completed":
-        raise RuntimeError("OpenAI drafting response did not complete.")
-    text = response.output_text
-    if not isinstance(text, str) or not text.strip():
-        raise ValueError("OpenAI returned an empty draft.")
-    return text.strip()
+        if report_progress is not None:
+            report_progress("Reviewing revised draft with local Qwen..." if attempt else
+                            "Reviewing draft with local Qwen...")
+        review = review_draft(assignment, plan, client=client, draft_text=draft)
+        if review.status != "needs_revision":
+            break
+        supplied_inputs = {"Previous draft": draft}
+        issues = review.issues
+    return draft, review
 
 
 def _draft_with_fake_provider(

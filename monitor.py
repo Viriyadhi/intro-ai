@@ -4,6 +4,7 @@ import argparse
 import json
 import re
 import warnings
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
@@ -40,15 +41,16 @@ def discover_assignments(
     return [Assignment(**record)]
 
 
-def _discover_live(page: "Page") -> list[Assignment]:
-    """Read homework from the account-wide notifications and to-do list (GET only)."""
+def signed_in_user(page: "Page") -> str:
     try:
         with page.expect_request(re.compile(r"/ntf/users/\d+/notifications")) as seen:
             page.goto(HOME)
-        user_id = re.search(r"/ntf/users/(\d+)/", seen.value.url).group(1)
+        return re.search(r"/ntf/users/(\d+)/", seen.value.url).group(1)
     except Exception as error:
         raise RuntimeError("Could not open iClass. Run: python monitor.py --login") from error
 
+
+def _notification_homework(page: "Page", user_id: str) -> dict[str, dict]:
     found: dict[str, dict] = {}
     offset, total = 0, 1
     while offset < total:
@@ -65,7 +67,13 @@ def _discover_live(page: "Page") -> list[Assignment]:
             break
         offset += len(batch["notifications"])
         total = batch["total_count"]
+    return found
 
+
+def _discover_live(page: "Page", *, todo_only: bool = False) -> list[Assignment]:
+    """Read homework details from iClass (GET only)."""
+    user_id = signed_in_user(page)
+    found = {} if todo_only else _notification_homework(page, user_id)
     for todo in _get(page, "/api/todos")["todo_list"]:
         if todo["type"] == "homework":
             found[str(todo["id"])] = {"course": todo["course_name"], "end_time": todo.get("end_time")}
@@ -86,6 +94,13 @@ def _get(page: "Page", path: str) -> dict:
     return response.json()
 
 
+def submission_history(page: "Page", user_id: str, activity_id: str) -> list[dict]:
+    submissions = _get(page, f"/api/activities/{activity_id}/students/{user_id}/submission_list")["list"]
+    if not isinstance(submissions, list) or not all(isinstance(row, dict) for row in submissions):
+        raise ValueError("Unrecognized iClass submission history.")
+    return submissions
+
+
 def _read_assignment(page: "Page", user_id: str, activity_id: str, ref: dict) -> Assignment:
     detail = _get(page, f"/api/activities/{activity_id}")
     end = detail.get("end_time")
@@ -94,16 +109,19 @@ def _read_assignment(page: "Page", user_id: str, activity_id: str, ref: dict) ->
             f"Deadline disagreement for {activity_id}: to-do {ref['end_time']}, detail {end}"
         )
     by_group = detail.get("submit_by_group")
+    assignment_type = "group" if by_group is True else "personal" if by_group is False else "unknown"
 
     status = "unknown"
     # Group submission status requires a group ID.
-    if by_group is False:
+    if assignment_type == "personal":
         try:
-            submissions = _get(
-                page, f"/api/activities/{activity_id}/students/{user_id}/submission_list"
-            )["list"]
-            done = any(item.get("is_draft") is False for item in submissions)
-            status = "submitted" if done else "not_submitted"
+            submissions = submission_history(page, user_id, activity_id)
+            if any(item.get("is_draft") is False for item in submissions):
+                status = "submitted"
+            elif all(item.get("is_draft") is True for item in submissions):
+                status = "not_submitted"
+            else:
+                raise ValueError("iClass history did not identify draft or final submissions.")
         except Exception as error:
             warnings.warn(f"Submission status unknown for {activity_id}: {error}")
 
@@ -114,7 +132,7 @@ def _read_assignment(page: "Page", user_id: str, activity_id: str, ref: dict) ->
         url=f"{BASE}/course/{detail['course_id']}/learning-activity#/{activity_id}",
         deadline=_taiwan_time(end or ref.get("end_time")),
         description=_plain_text((detail.get("data") or {}).get("description") or ""),
-        assignment_type={True: "group", False: "personal"}.get(by_group, "unknown"),
+        assignment_type=assignment_type,
         submission_status=status,
         attachments=tuple(Attachment(name=item["name"]) for item in detail.get("uploads") or ()),
     )
@@ -156,7 +174,8 @@ def login() -> None:
     print(f"Session saved to {STATE_FILE}")
 
 
-def discover_with_saved_login() -> list[Assignment]:
+@contextmanager
+def saved_login_page():
     if not STATE_FILE.exists():
         raise RuntimeError("No saved session. Run: python monitor.py --login")
     try:
@@ -166,9 +185,14 @@ def discover_with_saved_login() -> list[Assignment]:
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         try:
-            return discover_assignments(page=browser.new_context(storage_state=STATE_FILE).new_page())
+            yield browser.new_context(storage_state=STATE_FILE).new_page()
         finally:
             browser.close()
+
+
+def discover_with_saved_login(*, todo_only: bool = False) -> list[Assignment]:
+    with saved_login_page() as page:
+        return _discover_live(page, todo_only=todo_only)
 
 
 if __name__ == "__main__":

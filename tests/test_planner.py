@@ -156,6 +156,25 @@ class LMStudioClientTests(TestCase):
 
         self.assertEqual(plan.requirements, ("Use one page",))
 
+    def test_unattended_plain_text_bypasses_proxy_and_never_drafts_from_reasoning(self):
+        message = {"content": "", "reasoning_content": "private thoughts"}
+        with patch.object(FakeLMStudio, "reply", {"choices": [{"message": message}]}), self.env(
+                http_proxy="http://127.0.0.1:1", no_proxy=""), patch.dict(os.environ, {"NO_PROXY": ""}):
+            client = LMStudioClient.from_env(local_only=True)
+            text = client.complete([{"role": "system", "content": "Return a plain-text draft."}])
+        self.assertEqual(text, "")
+        self.assertEqual(len(FakeLMStudio.requests), 1)
+        self.assertNotIn("response_format", FakeLMStudio.requests[0][1])
+
+    def test_draft_token_limit_is_sent_and_truncated_reply_is_rejected(self):
+        reply = {"choices": [{"finish_reason": "length", "message": {"content": "Partial draft"}}]}
+        with patch.object(FakeLMStudio, "reply", reply), self.env():
+            with self.assertRaisesRegex(ModelOutputError, "draft limit"):
+                LMStudioClient.from_env(local_only=True).complete(
+                    [{"role": "user", "content": "Draft a paragraph."}], max_tokens=768,
+                )
+        self.assertEqual(FakeLMStudio.requests[0][1]["max_tokens"], 768)
+
     def test_malformed_message_and_content_raise_model_output_error(self):
         for message, expected in (
             (None, "message was not an object"),

@@ -1,6 +1,6 @@
 # Local Qwen on the M4 (planner.py)
 
-Qwen makes the requirements checklist (`plan_assignment`) and reviews pasted draft text (`review_draft`). Both call LM Studio's OpenAI-compatible `POST /v1/chat/completions` when `fixture_mode=False`. Fixture mode uses a fake client and needs no LM Studio.
+Qwen makes the requirements checklist (`plan_assignment`) and reviews draft text (`review_draft`). Both call LM Studio's OpenAI-compatible `POST /v1/chat/completions` when `fixture_mode=False`. Fixture mode uses a fake client and needs no LM Studio.
 
 ## Setup (16 GB M4)
 
@@ -33,8 +33,8 @@ Offline checks (no LM Studio): `python3 -m unittest discover -s tests -v` and `p
 ## For Viri: using Qwen in the pipeline
 
 - Signatures are unchanged: `plan_assignment(assignment, *, fixture_mode=True)` and `review_draft(assignment, plan, draft_text, *, fixture_mode=True)`.
-- Set `LMSTUDIO_MODEL` and run `python3 main.py --lm-studio --chatgpt-handoff` for the synthetic demo with Qwen. The `--iclass` mode uses Qwen automatically.
-- Errors: an unreachable server, an HTTP error, or an invalid model reply raises `planner.ModelOutputError`, a subclass of `ValueError`. The handoff CLI's existing `except ValueError` prints it and exits 1.
+- Set `LMSTUDIO_MODEL` and run `python3 main.py --lm-studio` for the synthetic demo with Qwen. The `--iclass` mode uses Qwen automatically.
+- Errors: an unreachable server, an HTTP error, or an invalid model reply raises `planner.ModelOutputError`, a subclass of `ValueError`. The demo CLI's `except ValueError` prints it and exits 1.
 - Review behavior: missing inputs in the plan give `needs_input` with "Provide …" issues and no model call. An empty draft gives `needs_revision`. Otherwise Qwen decides, and each issue is one instruction that can go straight into the revision prompt.
 - Unreadable attachments (no extracted text) become missing inputs, because the record does not say which attachments are required.
 
@@ -74,6 +74,6 @@ No resource problems were reported for this run. Memory pressure was not measure
 ### Outside the tests above
 
 - The GGUF Q4_K_M build.
-- `main.py --lm-studio --chatgpt-handoff` end to end on the M4.
+- The fully local planning, drafting, and review flow on the M4.
 - Qwen on any assignment other than the synthetic demo, including attachments and missing student input. These are covered only by fake-client tests.
 - Memory pressure numbers.

@@ -67,11 +67,6 @@ class DraftAssignmentTests(TestCase):
                 draft_assignment(self.assignment, replace(self.plan, assignment_id="other"), {})
             provider.assert_not_called()
 
-    def test_non_fixture_mode_requires_configuration(self):
-        with patch.dict("os.environ", {}, clear=True):
-            with self.assertRaisesRegex(ValueError, "OPENAI_API_KEY and OPENAI_MODEL"):
-                draft_assignment(self.assignment, self.plan, {}, fixture_mode=False)
-
     def test_other_assignment_is_not_supported(self):
         with self.assertRaisesRegex(ValueError, "supports only the demo assignment"):
             draft_assignment(replace(self.assignment, assignment_id="other"),
