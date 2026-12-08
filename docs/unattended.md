@@ -20,15 +20,14 @@ Save the iClass login with `python monitor.py --login` and start the local LM St
 
 Use course-wide mode only when the instructor has approved automatic submission for **every eligible assignment in the test course**. The first poll includes assignments already open. Later polls pick up new assignments while the process runs.
 
-Set `ICLASS_APPROVED_COURSE_ID` to the number immediately after `/course/` in the test course's iClass URL. For example, if its URL contains `/course/12345/learning-activity#/67890`, the course ID is `12345`. In the activated environment, replace the placeholder with that course ID. Save the export in your shell profile if you want it available in future terminals.
+In the activated environment, run:
 
 ```sh
 export LMSTUDIO_MODEL='qwen/qwen3.5-9b'
-export ICLASS_APPROVED_COURSE_ID='<approved test course number>'
 python unattended.py
 ```
 
-Leave the terminal open. Once configured, `python unattended.py` starts the watcher with live submission enabled and requires no activity IDs or per-assignment prompts. A course name shared by multiple courses does not broaden the scope.
+The first launch shows course names from assignments visible in iClass. Choose the instructor-approved test course by its number in the list. If the course is missing, ask the instructor to post a test assignment in it. The agent remembers your choice in its local state and starts polling. Run the same command on later launches. Leave the terminal open and press Ctrl+C to stop. For noninteractive setup, you can supply `ICLASS_APPROVED_COURSE_ID` in the environment to override the saved selection for that run.
 
 ### Run for selected assignments
 

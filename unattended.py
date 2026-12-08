@@ -7,6 +7,7 @@ import json
 import os
 import re
 import sqlite3
+import sys
 import time
 from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass, replace
@@ -224,6 +225,38 @@ def assignment_course_id(item):
     return ""
 
 
+def approved_course(db, adapter):
+    db.execute("CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL)")
+    saved = db.execute("SELECT value FROM settings WHERE name='approved_course'").fetchone()
+    if saved:
+        return saved["value"]
+    if not sys.stdin.isatty():
+        raise ValueError("First-time setup needs a terminal. Run python unattended.py there to choose the test course.")
+
+    courses = {}
+    for item in adapter.discover():
+        course_id = assignment_course_id(item)
+        if course_id:
+            courses[course_id] = item.course
+    if not courses:
+        raise ValueError("No iClass courses with visible assignments found. Ask the instructor to post a test assignment.")
+
+    options = sorted(courses, key=lambda course_id: (courses[course_id].casefold(), course_id))
+    print("Choose the test course your instructor approved for automatic submission.")
+    for number, course_id in enumerate(options, 1):
+        print(f"{number}. {courses[course_id]} (course {course_id})")
+    try:
+        choice = int(input("Course number (Enter to cancel): "))
+    except (EOFError, ValueError):
+        raise ValueError("Course setup cancelled. No submissions were made.") from None
+    if not 1 <= choice <= len(options):
+        raise ValueError("Choose a number from the list. No submissions were made.")
+    course_id = options[choice - 1]
+    with db:
+        db.execute("INSERT INTO settings VALUES ('approved_course', ?)", (course_id,))
+    return course_id
+
+
 def eligibility(item):
     if item is None:
         return "Assignment unavailable from discovery."
@@ -401,21 +434,20 @@ def main():
         if course_id is not None and not re.fullmatch(r"[0-9]+", course_id):
             parser.error("ICLASS_APPROVED_COURSE_ID must be a numeric iClass course ID")
         approved = set(args.approve)
-        if not course_id and not approved:
-            parser.error("set ICLASS_APPROVED_COURSE_ID for an instructor-approved test course "
-                         "or specify --approve ID for an instructor-approved test assignment")
         if any(not value.strip() for value in approved):
             parser.error("--approve requires an activity ID")
         if args.submit and not all(value.isascii() and value.isdecimal() for value in approved):
             parser.error("--submit requires numeric iClass activity IDs")
         adapter = LiveIClass(submit=args.submit or not approved)
-        if course_id:
-            action = "Live submission enabled" if adapter.supports_upload else "Prepare PDFs only"
-            print(f"{action} for approved iClass course {course_id}.", flush=True)
     directory = args.state_dir / ("rehearsal" if adapter.simulated else "live")
     print(f"State and reviewed PDFs: {directory}", flush=True)
     try:
         with open_state(directory) as db:
+            if not adapter.simulated and not approved and not course_id:
+                course_id = approved_course(db, adapter)
+            if course_id:
+                action = "Live submission enabled" if adapter.supports_upload else "Prepare PDFs only"
+                print(f"{action} for approved iClass course {course_id}.", flush=True)
             while True:
                 try:
                     poll(db, directory, adapter, approved, course_id=course_id)

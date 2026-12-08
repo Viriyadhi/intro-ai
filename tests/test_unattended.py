@@ -152,7 +152,8 @@ class PilotTests(TestCase):
     def test_plain_command_needs_valid_course_and_manual_mode_stays_prepare_only(self):
         for env in [{}, {"ICLASS_APPROVED_COURSE_ID": "12,13"}, {"ICLASS_APPROVED_COURSE_ID": ""}]:
             with self.subTest(env=env), patch.dict(os.environ, env), patch("sys.argv", [
-                    "unattended.py"]), redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+                    "unattended.py", "--state-dir", str(self.root)]), patch(
+                    "sys.stdin.isatty", return_value=False), redirect_stderr(StringIO()), self.assertRaises(SystemExit):
                 pilot.main()
         with patch.dict(os.environ, {"ICLASS_APPROVED_COURSE_ID": "12"}), patch(
                 "sys.argv", ["unattended.py", "--approve", "31", "--once"]), patch.object(
@@ -161,6 +162,34 @@ class PilotTests(TestCase):
         self.assertFalse(poll.call_args.args[2].supports_upload)
         self.assertEqual(poll.call_args.args[3], {"31"})
         self.assertEqual(poll.call_args.kwargs["course_id"], "12")
+
+    def test_first_launch_selects_course_by_name_and_remembers_it(self):
+        self.lms.items = [
+            replace(self.activity("12", "31"), course="Approved test course"),
+            replace(self.activity("12", "32"), course="Approved test course"),
+            replace(self.activity("13", "33"), course="Other course"),
+        ]
+        argv = ["unattended.py", "--state-dir", str(self.root), "--once"]
+        with patch("sys.argv", argv), patch("sys.stdin.isatty", return_value=True), patch(
+                "builtins.input", return_value="1") as select, patch.object(
+                pilot, "LiveIClass", return_value=self.lms), patch.object(
+                self.lms, "discover", wraps=self.lms.discover) as discover, patch.object(pilot, "poll") as poll:
+            pilot.main()
+            pilot.main()
+        select.assert_called_once()
+        discover.assert_called_once()
+        self.assertEqual([call.kwargs["course_id"] for call in poll.call_args_list], ["12", "12"])
+
+    def test_cancelling_first_launch_does_not_start_polling_or_save_scope(self):
+        self.lms.items = [self.activity("12", "31")]
+        with patch("sys.argv", ["unattended.py", "--state-dir", str(self.root), "--once"]), patch(
+                "sys.stdin.isatty", return_value=True), patch("builtins.input", return_value=""), patch.object(
+                pilot, "LiveIClass", return_value=self.lms), patch.object(
+                pilot, "poll") as poll, redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+            pilot.main()
+        poll.assert_not_called()
+        with pilot.open_state(self.root / "live") as db:
+            self.assertIsNone(db.execute("SELECT value FROM settings").fetchone())
 
     def stored(self):
         with pilot.open_state(self.root) as db:
