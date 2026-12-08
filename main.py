@@ -28,7 +28,7 @@ def run_demo(
     plan = _make_plan(assignment, client=client)
     if plan.deliverable_format != "pdf":
         raise ValueError(f"Unsupported deliverable format: {plan.deliverable_format}")
-    draft = _reviewed_text(assignment, plan, client=client)
+    draft = _reviewed_text(assignment, plan, client=client, draft_max_tokens=768)
     artifact_path = render_pdf(draft, output_dir / f"{assignment.assignment_id}.pdf", max_pages=1)
     if approve is not None and not approve(assignment, artifact_path):
         return None
@@ -43,14 +43,19 @@ def _make_plan(assignment: Assignment, *, client: ModelClient | None) -> Plan:
 
 
 def _reviewed_text(
-    assignment: Assignment, plan: Plan, *, client: ModelClient | None,
+    assignment: Assignment, plan: Plan, *, client: ModelClient | None, draft_max_tokens: int,
 ) -> str:
+    def report_progress(message: str) -> None:
+        print(message, flush=True)
+
     if client is not None:
         print("Qwen's checklist:")
         for requirement in plan.requirements:
             print(f"- {requirement}")
-        print("Drafting and reviewing with local Qwen...", flush=True)
-    draft, review = draft_and_review(assignment, plan, client=client)
+    draft, review = draft_and_review(
+        assignment, plan, client=client, draft_max_tokens=draft_max_tokens,
+        report_progress=report_progress if client is not None else None,
+    )
     if review.status != "ready":
         raise ValueError(f"Review status {review.status}: {', '.join(review.issues)}")
     return draft
@@ -82,7 +87,7 @@ def run_iclass_demo() -> None:
     print(f"Planning with LM Studio for {assignment.title}...", flush=True)
     client = LMStudioClient.from_env(local_only=True)
     plan = _make_plan(assignment, client=client)
-    draft = _reviewed_text(assignment, plan, client=client)
+    draft = _reviewed_text(assignment, plan, client=client, draft_max_tokens=1200)
     print(f"\nReviewed draft for {assignment.title}\n")
     print(draft)
 
@@ -98,7 +103,7 @@ def main() -> None:
         help="Choose a real iClass assignment and use local Qwen to draft and review.",
     )
     parser.add_argument(
-        "--lm-studio",
+        "--lm-studio", "--lmstudio",
         action="store_true",
         help="Use local Qwen for planning, drafting, and review.",
     )

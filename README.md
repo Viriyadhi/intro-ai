@@ -31,7 +31,7 @@ python planner.py
 python main.py --lm-studio --output-dir artifacts/m4-demo
 ```
 
-The last command uses local Qwen for planning, drafting, and review. Qwen revises the draft once if needed. Verify that it prints `SIMULATED receipt for demo-001` and open `artifacts/m4-demo/demo-001.pdf` to check the page and text. For command-line verification on macOS, install Poppler with `brew install poppler` and run:
+The last command uses local Qwen for planning, drafting, and review. The terminal shows each stage, including a revision if needed. Both demo modes cap draft generation and stop if the model returns a truncated draft. Turn off **Enable Thinking** for the Qwen model in LM Studio if reasoning consumes the draft budget. Verify that the dummy demo prints `SIMULATED receipt for demo-001` and open `artifacts/m4-demo/demo-001.pdf` to check the page and text. For command-line verification on macOS, install Poppler with `brew install poppler` and run:
 
 ```sh
 pdfinfo artifacts/m4-demo/demo-001.pdf

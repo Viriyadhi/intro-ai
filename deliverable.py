@@ -2,7 +2,7 @@
 
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from io import BytesIO
 from pathlib import Path
 from xml.sax.saxutils import escape
@@ -64,12 +64,17 @@ def _build_drafting_payload(
 def draft_with_local_model(
     client: ModelClient, assignment: Assignment, plan: Plan,
     supplied_inputs: Mapping[str, str], revision_notes: Sequence[str] = (),
+    *, max_tokens: int | None = None,
 ) -> str:
     payload = _build_drafting_payload(assignment, plan, supplied_inputs, revision_notes)
-    reply = client.complete([
+    messages = [
         {"role": "system", "content": _DRAFT_INSTRUCTIONS},
         {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
-    ])
+    ]
+    if max_tokens is None:
+        reply = client.complete(messages)
+    else:
+        reply = client.complete(messages, max_tokens=max_tokens)
     draft = re.sub(r"<think>.*?</think>", "", reply, flags=re.DOTALL).strip()
     if not draft or "<think>" in draft or "</think>" in draft:
         raise ValueError("Qwen did not return a complete plain-text draft.")
@@ -78,15 +83,23 @@ def draft_with_local_model(
 
 def draft_and_review(
     assignment: Assignment, plan: Plan, *, client: ModelClient | None = None,
+    draft_max_tokens: int | None = None, report_progress: Callable[[str], None] | None = None,
 ) -> tuple[str, Review]:
     """Run up to two local drafting attempts, or use the offline fixture."""
     supplied_inputs = {}
     issues = ()
-    for _ in range(2):
+    for attempt in range(2):
+        if report_progress is not None:
+            report_progress("Revising with local Qwen..." if attempt else "Drafting with local Qwen...")
         if client is None:
             draft = draft_assignment(assignment, plan, supplied_inputs, issues)
         else:
-            draft = draft_with_local_model(client, assignment, plan, supplied_inputs, issues)
+            draft = draft_with_local_model(
+                client, assignment, plan, supplied_inputs, issues, max_tokens=draft_max_tokens,
+            )
+        if report_progress is not None:
+            report_progress("Reviewing revised draft with local Qwen..." if attempt else
+                            "Reviewing draft with local Qwen...")
         review = review_draft(assignment, plan, client=client, draft_text=draft)
         if review.status != "needs_revision":
             break

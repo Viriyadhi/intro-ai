@@ -43,7 +43,9 @@ class DemoTests(TestCase):
         complete = from_env.return_value.complete
         first_draft = "Spam filters sort unwanted mail."
         complete.side_effect = [PDF_PLAN, first_draft, REVISE, GOOD_DRAFT, READY]
-        with TemporaryDirectory() as tmp, patch("builtins.input") as operator_input:
+        with TemporaryDirectory() as tmp, patch("builtins.input") as operator_input, redirect_stdout(
+            StringIO()
+        ) as output:
             receipt = run_demo(Path(tmp), lm_studio=True)
             self.assertEqual(receipt.status, "simulated")
             self.assertTrue(receipt.artifact_path.is_file())
@@ -54,6 +56,14 @@ class DemoTests(TestCase):
         self.assertEqual(len(messages), 5)
         self.assertEqual(messages[0][0]["content"], PLAN_SYSTEM_PROMPT)
         self.assertEqual(messages[2][0]["content"], REVIEW_SYSTEM_PROMPT)
+        self.assertEqual([call.kwargs for call in complete.call_args_list],
+                         [{}, {"max_tokens": 768}, {}, {"max_tokens": 768}, {}])
+        self.assertEqual(output.getvalue().splitlines()[-4:], [
+            "Drafting with local Qwen...",
+            "Reviewing draft with local Qwen...",
+            "Revising with local Qwen...",
+            "Reviewing revised draft with local Qwen...",
+        ])
         revised = json.loads(messages[3][-1]["content"])
         self.assertEqual(revised["revision_notes"], ["Include an example."])
         self.assertEqual(revised["supplied_inputs"]["Previous draft"], first_draft)
@@ -149,11 +159,14 @@ class IClassDemoTests(TestCase):
         transcript = output.getvalue()
         self.assertIn("Sample iClass homework", transcript)
         self.assertIn("Use two paragraphs", transcript)
+        self.assertIn("Drafting with local Qwen...", transcript)
+        self.assertIn("Reviewing draft with local Qwen...", transcript)
         self.assertIn("Reviewed draft for Sample iClass homework", transcript)
         self.assertNotIn("Already submitted", transcript)
         self.assertNotIn("Past deadline", transcript)
         select_assignment.assert_called_once()
         self.assertEqual(complete.call_count, 3)
+        self.assertEqual(complete.call_args_list[1].kwargs, {"max_tokens": 1200})
         requests = [json.loads(call.args[0][-1]["content"]) for call in complete.call_args_list]
         self.assertEqual(requests[0]["assignment_id"], "42")
         self.assertEqual(requests[1]["description"], self.assignment.description)

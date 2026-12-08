@@ -68,7 +68,7 @@ class ModelOutputError(ValueError):
 class ModelClient(Protocol):
     """Synchronous chat client: takes OpenAI-style messages, returns reply text."""
 
-    def complete(self, messages: Messages) -> str: ...
+    def complete(self, messages: Messages, *, max_tokens: int | None = None) -> str: ...
 
 
 class FixtureModelClient:
@@ -77,7 +77,7 @@ class FixtureModelClient:
     def __init__(self) -> None:
         self.calls: list[Messages] = []
 
-    def complete(self, messages: Messages) -> str:
+    def complete(self, messages: Messages, *, max_tokens: int | None = None) -> str:
         self.calls.append(messages)
         system, payload = messages[0]["content"], json.loads(messages[-1]["content"])
         if system == PLAN_SYSTEM_PROMPT:
@@ -200,8 +200,10 @@ class LMStudioClient:
             client._open = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect()).open
         return client
 
-    def complete(self, messages: Messages) -> str:
+    def complete(self, messages: Messages, *, max_tokens: int | None = None) -> str:
         body: dict = {"model": self.model, "messages": messages, "temperature": 0, "stream": False}
+        if max_tokens is not None:
+            body["max_tokens"] = max_tokens
         schema = {PLAN_SYSTEM_PROMPT: PLAN_SCHEMA, REVIEW_SYSTEM_PROMPT: REVIEW_SCHEMA}.get(
             messages[0]["content"]
         )
@@ -223,16 +225,24 @@ class LMStudioClient:
             with exc:
                 detail = exc.read().decode("utf-8", "replace")[:500]
             raise ModelOutputError(f"LM Studio returned HTTP {exc.code}: {detail}") from exc
-        except (urllib.error.URLError, TimeoutError) as exc:
+        except TimeoutError as exc:
+            raise ModelOutputError(f"LM Studio did not finish the reply within {self.timeout:g}s.") from exc
+        except urllib.error.URLError as exc:
             raise ModelOutputError(
                 f"Could not reach LM Studio at {self.base_url} within {self.timeout:g}s: {exc}"
             ) from exc
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise ModelOutputError("LM Studio reply was not valid UTF-8 JSON.") from exc
         try:
-            message = data["choices"][0]["message"]
+            choice = data["choices"][0]
+            message = choice["message"]
         except (KeyError, IndexError, TypeError) as exc:
             raise ModelOutputError("LM Studio reply had no message.") from exc
+        if max_tokens is not None and choice.get("finish_reason") == "length":
+            raise ModelOutputError(
+                f"Qwen reached the draft limit ({max_tokens} tokens). "
+                "Turn off Enable Thinking in LM Studio and rerun the demo."
+            )
         if not isinstance(message, dict):
             raise ModelOutputError("LM Studio reply message was not an object.")
         content = message.get("content")
