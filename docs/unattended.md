@@ -27,7 +27,9 @@ export LMSTUDIO_MODEL='qwen/qwen3.5-9b'
 python unattended.py
 ```
 
-The first launch shows course names from assignments visible in iClass. Choose the instructor-approved test course by its number in the list. If the course is missing, ask the instructor to post a test assignment in it. The agent remembers your choice in its local state and starts polling. Run the same command on later launches. Leave the terminal open and press Ctrl+C to stop. For noninteractive setup, you can supply `ICLASS_APPROVED_COURSE_ID` in the environment to override the saved selection for that run.
+The first launch shows courses with assignments on your iClass To-Do list. Choose the instructor-approved test course by its number in the list. If the course is missing, ask the instructor to post a test assignment in it. The agent remembers your choice and continues checking the To-Do list for work in that course. Run the same command on later launches. Leave the terminal open and press Ctrl+C to stop.
+
+If you previously saved the wrong course, run `python unattended.py --choose-course` to pick again. This keeps your existing PDFs and receipt history. For noninteractive setup, `ICLASS_APPROVED_COURSE_ID` overrides the saved selection for that run.
 
 ### Run for selected assignments
 

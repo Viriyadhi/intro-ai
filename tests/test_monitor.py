@@ -1,6 +1,6 @@
 """Live discovery against a fake page with made-up data."""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -8,6 +8,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from monitor import BASE, discover_assignments
+from unattended import LiveIClass
 from watch import report_new
 
 
@@ -59,6 +60,20 @@ class FakePage:
 
 
 class LiveDiscoveryTests(TestCase):
+    def test_unattended_reads_only_todo_homework(self):
+        page = FakePage()
+        page.routes["/api/todos"]["todo_list"] = [
+            {"type": "homework", "id": 1, "course_name": "Current course"},
+            {"type": "quiz", "id": 9, "course_name": "Quiz-only course"},
+        ]
+        with patch("monitor.saved_login_page", return_value=nullcontext(page)), patch.object(
+                page.request, "get", wraps=page.get) as get:
+            item, = LiveIClass().discover()
+        self.assertEqual((item.assignment_id, item.course), ("1", "Current course"))
+        self.assertEqual([call.args[0].removeprefix(BASE) for call in get.call_args_list], [
+            "/api/todos", "/api/activities/1", "/api/activities/1/students/5/submission_list",
+        ])
+
     def test_reads_all_pages_and_removes_duplicates(self):
         first, second = discover_assignments(page=FakePage())
 

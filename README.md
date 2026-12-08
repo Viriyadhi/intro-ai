@@ -70,4 +70,4 @@ python main.py --iclass
 
 Choose an open assignment by number. Choose one whose full instructions are written in iClass. The monitor captures attachment names only, so the CLI pauses when attachment text is unavailable. Qwen plans, drafts, and reviews locally, then the CLI prints the reviewed text. This mode stops at the reviewed text. The synthetic demo produces the PDF and simulated receipt.
 
-Run `python unattended.py` and choose the instructor-approved test course by name on first launch. The agent remembers the course, submits reviewed PDFs for eligible assignments already open there, and picks up new ones every five minutes until Ctrl+C. Individual activity approvals and the offline rehearsal are also available. [Unattended setup and commands](docs/unattended.md)
+Run `python unattended.py` and choose the instructor-approved test course on first launch. The agent remembers the course and checks the iClass To-Do list every five minutes for eligible assignments in it until Ctrl+C. Individual activity approvals and the offline rehearsal are also available. [Unattended setup and commands](docs/unattended.md)

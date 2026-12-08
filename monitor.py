@@ -50,9 +50,7 @@ def signed_in_user(page: "Page") -> str:
         raise RuntimeError("Could not open iClass. Run: python monitor.py --login") from error
 
 
-def _discover_live(page: "Page") -> list[Assignment]:
-    """Read homework from the account-wide notifications and to-do list (GET only)."""
-    user_id = signed_in_user(page)
+def _notification_homework(page: "Page", user_id: str) -> dict[str, dict]:
     found: dict[str, dict] = {}
     offset, total = 0, 1
     while offset < total:
@@ -69,7 +67,13 @@ def _discover_live(page: "Page") -> list[Assignment]:
             break
         offset += len(batch["notifications"])
         total = batch["total_count"]
+    return found
 
+
+def _discover_live(page: "Page", *, todo_only: bool = False) -> list[Assignment]:
+    """Read homework details from iClass (GET only)."""
+    user_id = signed_in_user(page)
+    found = {} if todo_only else _notification_homework(page, user_id)
     for todo in _get(page, "/api/todos")["todo_list"]:
         if todo["type"] == "homework":
             found[str(todo["id"])] = {"course": todo["course_name"], "end_time": todo.get("end_time")}
@@ -181,9 +185,9 @@ def saved_login_page():
             browser.close()
 
 
-def discover_with_saved_login() -> list[Assignment]:
+def discover_with_saved_login(*, todo_only: bool = False) -> list[Assignment]:
     with saved_login_page() as page:
-        return discover_assignments(page=page)
+        return _discover_live(page, todo_only=todo_only)
 
 
 if __name__ == "__main__":

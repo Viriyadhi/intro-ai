@@ -191,6 +191,22 @@ class PilotTests(TestCase):
         with pilot.open_state(self.root / "live") as db:
             self.assertIsNone(db.execute("SELECT value FROM settings").fetchone())
 
+    def test_choose_course_replaces_selection_without_resetting_job_history(self):
+        self.lms.items = [replace(self.activity("13", "33"), course="Current test course")]
+        with pilot.open_state(self.root / "live") as db:
+            db.execute("CREATE TABLE settings (name TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            db.execute("INSERT INTO settings VALUES ('approved_course', '12')")
+            pilot.save(db, pilot.Job("31", "source", "verified", receipt="receipt-1", course_id="12"))
+        with patch("sys.argv", ["unattended.py", "--state-dir", str(self.root), "--choose-course",
+                               "--once"]), patch("sys.stdin.isatty", return_value=True), patch(
+                "builtins.input", return_value="1"), patch.object(
+                pilot, "LiveIClass", return_value=self.lms), patch.object(pilot, "poll") as poll:
+            pilot.main()
+        self.assertEqual(poll.call_args.kwargs["course_id"], "13")
+        with pilot.open_state(self.root / "live") as db:
+            self.assertEqual(pilot.approved_course(db, self.lms), "13")
+            self.assertEqual(db.execute("SELECT receipt FROM jobs").fetchone()["receipt"], "receipt-1")
+
     def stored(self):
         with pilot.open_state(self.root) as db:
             return dict(db.execute("SELECT * FROM jobs WHERE assignment_id=?", (self.id,)).fetchone())

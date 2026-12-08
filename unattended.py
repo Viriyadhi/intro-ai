@@ -73,7 +73,9 @@ def check_upload_preparation(status: int, action: str) -> None:
 
 class LiveIClass:
     simulated = False
-    discover = staticmethod(discover_with_saved_login)
+
+    def discover(self) -> list[Assignment]:
+        return discover_with_saved_login(todo_only=True)
 
     def __init__(self, *, submit: bool = False):
         self.supports_upload = submit
@@ -225,10 +227,10 @@ def assignment_course_id(item):
     return ""
 
 
-def approved_course(db, adapter):
+def approved_course(db, adapter, *, choose_again=False):
     db.execute("CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL)")
     saved = db.execute("SELECT value FROM settings WHERE name='approved_course'").fetchone()
-    if saved:
+    if saved and not choose_again:
         return saved["value"]
     if not sys.stdin.isatty():
         raise ValueError("First-time setup needs a terminal. Run python unattended.py there to choose the test course.")
@@ -239,7 +241,7 @@ def approved_course(db, adapter):
         if course_id:
             courses[course_id] = item.course
     if not courses:
-        raise ValueError("No iClass courses with visible assignments found. Ask the instructor to post a test assignment.")
+        raise ValueError("No courses with assignments on your iClass To-Do list. Ask the instructor to post a test assignment.")
 
     options = sorted(courses, key=lambda course_id: (courses[course_id].casefold(), course_id))
     print("Choose the test course your instructor approved for automatic submission.")
@@ -253,7 +255,7 @@ def approved_course(db, adapter):
         raise ValueError("Choose a number from the list. No submissions were made.")
     course_id = options[choice - 1]
     with db:
-        db.execute("INSERT INTO settings VALUES ('approved_course', ?)", (course_id,))
+        db.execute("INSERT OR REPLACE INTO settings VALUES ('approved_course', ?)", (course_id,))
     return course_id
 
 
@@ -416,6 +418,7 @@ def main():
     parser.add_argument("--approve", action="append", default=[], metavar="ID",
                         help="an instructor-approved individual iClass test assignment (repeatable)")
     parser.add_argument("--submit", action="store_true", help="submit reviewed PDFs to real iClass")
+    parser.add_argument("--choose-course", action="store_true", help="replace the saved test course")
     parser.add_argument("--rehearse", action="store_true", help="use synthetic data and a mock LMS")
     parser.add_argument("--once", action="store_true", help="perform one poll and exit")
     parser.add_argument("--interval", type=int, default=300, metavar="SECONDS")
@@ -425,12 +428,14 @@ def main():
     course_id = None
     if args.interval < 1:
         parser.error("--interval must be positive")
+    if args.choose_course and (args.rehearse or args.approve):
+        parser.error("--choose-course is for automatic live mode")
     if args.rehearse:
         if args.approve or args.submit:
             parser.error("--rehearse uses only its own synthetic assignment and local fixtures")
         approved, adapter = {"demo-001"}, Rehearsal()
     else:
-        course_id = os.environ.get("ICLASS_APPROVED_COURSE_ID")
+        course_id = None if args.choose_course else os.environ.get("ICLASS_APPROVED_COURSE_ID")
         if course_id is not None and not re.fullmatch(r"[0-9]+", course_id):
             parser.error("ICLASS_APPROVED_COURSE_ID must be a numeric iClass course ID")
         approved = set(args.approve)
@@ -444,7 +449,7 @@ def main():
     try:
         with open_state(directory) as db:
             if not adapter.simulated and not approved and not course_id:
-                course_id = approved_course(db, adapter)
+                course_id = approved_course(db, adapter, choose_again=args.choose_course)
             if course_id:
                 action = "Live submission enabled" if adapter.supports_upload else "Prepare PDFs only"
                 print(f"{action} for approved iClass course {course_id}.", flush=True)
