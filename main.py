@@ -21,7 +21,7 @@ def run_demo(
     lm_studio: bool = False,
 ) -> Receipt | None:
     """Run the demo and return no receipt if the approval callback declines."""
-    assignment, = discover_assignments(fixture_path=FIXTURE)
+    (assignment,) = discover_assignments(fixture_path=FIXTURE)
     client = LMStudioClient.from_env(local_only=True) if lm_studio else None
     if client is not None:
         print(f"Planning with local Qwen for {assignment.title}...", flush=True)
@@ -29,7 +29,9 @@ def run_demo(
     if plan.deliverable_format != "pdf":
         raise ValueError(f"Unsupported deliverable format: {plan.deliverable_format}")
     draft = _reviewed_text(assignment, plan, client=client, draft_max_tokens=768)
-    artifact_path = render_pdf(draft, output_dir / f"{assignment.assignment_id}.pdf", max_pages=1)
+    artifact_path = render_pdf(
+        draft, output_dir / f"{assignment.assignment_id}.pdf", max_pages=1
+    )
     if approve is not None and not approve(assignment, artifact_path):
         return None
     return submit_assignment(assignment, artifact_path)
@@ -43,7 +45,11 @@ def _make_plan(assignment: Assignment, *, client: ModelClient | None) -> Plan:
 
 
 def _reviewed_text(
-    assignment: Assignment, plan: Plan, *, client: ModelClient | None, draft_max_tokens: int,
+    assignment: Assignment,
+    plan: Plan,
+    *,
+    client: ModelClient | None,
+    draft_max_tokens: int,
 ) -> str:
     def report_progress(message: str) -> None:
         print(message, flush=True)
@@ -53,7 +59,10 @@ def _reviewed_text(
         for requirement in plan.requirements:
             print(f"- {requirement}")
     draft, review = draft_and_review(
-        assignment, plan, client=client, draft_max_tokens=draft_max_tokens,
+        assignment,
+        plan,
+        client=client,
+        draft_max_tokens=draft_max_tokens,
         report_progress=report_progress if client is not None else None,
     )
     if review.status != "ready":
@@ -64,7 +73,8 @@ def _reviewed_text(
 def _choose_iclass_assignment() -> Assignment:
     now = datetime.now(timezone.utc)
     eligible = [
-        item for item in discover_with_saved_login()
+        item
+        for item in discover_with_saved_login()
         if item.submission_status != "submitted"
         and (item.deadline is None or datetime.fromisoformat(item.deadline) > now)
     ]
@@ -72,7 +82,9 @@ def _choose_iclass_assignment() -> Assignment:
         raise ValueError("No open iClass assignments found.")
     for index, item in enumerate(eligible, 1):
         print(f"{index}. {item.course} / {item.title}")
-        print(f"   Deadline: {item.deadline or 'unknown'}, status: {item.submission_status}")
+        print(
+            f"   Deadline: {item.deadline or 'unknown'}, status: {item.submission_status}"
+        )
     try:
         choice = int(input("Choose an assignment by number: "))
     except (EOFError, ValueError) as exc:
@@ -95,15 +107,19 @@ def run_iclass_demo() -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--output-dir", type=Path, default=Path("artifacts"),
+        "--output-dir",
+        type=Path,
+        default=Path("artifacts"),
         help="PDF output directory for the fixture demo.",
     )
     parser.add_argument(
-        "--iclass", action="store_true",
+        "--iclass",
+        action="store_true",
         help="Choose a real iClass assignment and use local Qwen to draft and review.",
     )
     parser.add_argument(
-        "--lm-studio", "--lmstudio",
+        "--lm-studio",
+        "--lmstudio",
         action="store_true",
         help="Use local Qwen for planning, drafting, and review.",
     )
